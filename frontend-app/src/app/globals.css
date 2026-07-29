@@ -1,0 +1,40 @@
+@import "tailwindcss";
+
+@theme {
+  --color-marta-navy: #003A5D;
+  --color-marta-navy-dark: #002B45;
+  --color-marta-blue: #0067B1;
+  --color-marta-blue-dark: #004E86;
+  --color-marta-orange: #F5821F;
+  --color-marta-orange-dark: #C25B00;
+  --color-marta-green: #1E874B;
+  --color-marta-red: #C0392B;
+  --color-marta-yellow: #C77700;
+  --color-marta-purple: #6A4CB3;
+
+  --color-marta-slate-50: #F6F9FB;
+  --color-marta-slate-100: #EEF3F7;
+  --color-marta-slate-200: #E2E8EF;
+  --color-marta-slate-300: #C4D0DA;
+  --color-marta-slate-400: #8A95A0;
+  --color-marta-slate-500: #77848F;
+  --color-marta-slate-600: #66727E;
+  --color-marta-slate-700: #5B6B7A;
+  --color-marta-slate-800: #37424D;
+  --color-marta-slate-900: #101922;
+
+  --color-marta-white: #FFFFFF;
+
+  --font-archivo: "Archivo", sans-serif;
+  --font-public-sans: "Public Sans", system-ui, sans-serif;
+}
+
+body {
+  font-family: var(--font-public-sans);
+  background: var(--color-marta-slate-100);
+  color: var(--color-marta-slate-900);
+}
+
+html {
+  scroll-behavior: smooth;
+}

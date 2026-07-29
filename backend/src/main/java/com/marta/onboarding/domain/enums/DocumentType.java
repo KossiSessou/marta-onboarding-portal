@@ -1,0 +1,10 @@
+package com.marta.onboarding.domain.enums;
+
+public enum DocumentType {
+    ENROLLMENT_VERIFICATION,
+    UNIVERSITY_INTERNSHIP_AGREEMENT,
+    UNOFFICIAL_TRANSCRIPT,
+    WORK_AUTHORIZATION,
+    LEARNING_OBJECTIVES,
+    OTHER
+}
