@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useContext, useState, useEffect, useCallback, ReactNode } from "react";
-import { api, AuthResponse, User, setTokens, clearTokens } from "@/lib/api";
+import { api, AuthResponse, User, setTokens, clearTokens, toUser } from "@/lib/api";
 
 interface AuthContextType {
   user: User | null;
@@ -21,20 +21,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const token = localStorage.getItem("accessToken");
     if (!token) {
-      setLoading(false);
+      // Deferred to a microtask deliberately. Setting state synchronously in an effect body
+      // triggers a cascading render, and initialising `loading` from localStorage instead would
+      // disagree with the server render and break hydration.
+      void Promise.resolve().then(() => setLoading(false));
       return;
     }
 
     api.get<AuthResponse>("/api/auth/me")
       .then((res) => {
-        const u: User = {
-          id: res.userId,
-          email: res.email,
-          name: res.name,
-          role: res.role,
-          active: true,
-          capabilities: res.capabilities,
-        };
+        const u = toUser(res);
         setUserState(u);
         localStorage.setItem("user", JSON.stringify(u));
       })
@@ -50,14 +46,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (res.accessToken && res.refreshToken) {
       setTokens(res.accessToken, res.refreshToken);
     }
-    const u: User = {
-      id: res.userId,
-      email: res.email,
-      name: res.name,
-      role: res.role,
-      active: true,
-      capabilities: res.capabilities,
-    };
+    const u = toUser(res);
     setUserState(u);
     localStorage.setItem("user", JSON.stringify(u));
   };

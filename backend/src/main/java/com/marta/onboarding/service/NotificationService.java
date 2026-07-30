@@ -1,17 +1,19 @@
 package com.marta.onboarding.service;
 
 import com.marta.onboarding.domain.Notification;
-import com.marta.onboarding.domain.User;
 import com.marta.onboarding.domain.enums.NotificationCategory;
 import com.marta.onboarding.domain.enums.NotificationChannel;
+import com.marta.onboarding.domain.enums.NotificationStatus;
 import com.marta.onboarding.dto.notification.NotificationResponse;
 import com.marta.onboarding.exception.ResourceNotFoundException;
 import com.marta.onboarding.repository.NotificationRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
@@ -61,6 +63,31 @@ public class NotificationService {
     public void sendNotification(UUID recipientId, String title, String message,
                                   NotificationCategory category, NotificationChannel channel,
                                   String entityType, UUID entityId) {
+        enqueue(recipientId, title, message, category, channel, entityType, entityId, null);
+    }
+
+    /**
+     * Write a notification row. Delivery happens separately.
+     *
+     * §7 is explicit: "Row first, worker sends... Never send inline from a request handler."
+     * This previously called EmailService directly and swallowed any failure with a log line,
+     * which meant (a) request threads blocked on SMTP inside an open transaction — EmailService
+     * is annotated @Async but nothing enables it — and (b) every notification vanished silently
+     * in dev, where spring.mail has no credentials.
+     *
+     * @param dedupeKey optional idempotency key. When a row with this key already exists the
+     *                  call is a no-op, which is what makes repeated scheduler sweeps safe.
+     */
+    @Transactional
+    public void enqueue(UUID recipientId, String title, String message,
+                        NotificationCategory category, NotificationChannel channel,
+                        String entityType, UUID entityId, String dedupeKey) {
+
+        if (dedupeKey != null && notificationRepository.existsByDedupeKey(dedupeKey)) {
+            log.debug("Skipping duplicate notification {}", dedupeKey);
+            return;
+        }
+
         Notification notification = Notification.builder()
             .title(title)
             .message(message)
@@ -69,19 +96,17 @@ public class NotificationService {
             .recipientId(recipientId)
             .entityType(entityType)
             .entityId(entityId)
+            .dedupeKey(dedupeKey)
+            .status(NotificationStatus.PENDING)
+            .nextAttemptAt(Instant.now())
             .build();
 
-        notificationRepository.save(notification);
-
-        if (channel == NotificationChannel.EMAIL || channel == NotificationChannel.BOTH) {
-            try {
-                emailService.sendNotificationEmail(recipientId, title, message);
-            } catch (Exception e) {
-                log.error("Failed to send notification email: {}", e.getMessage());
-            }
+        try {
+            notificationRepository.saveAndFlush(notification);
+        } catch (DataIntegrityViolationException e) {
+            // Lost a race on uq_notification_dedupe_key. The other writer won; nothing to do.
+            log.debug("Concurrent insert for notification {}, skipping", dedupeKey);
         }
-
-        log.info("Notification sent to user {}: {}", recipientId, title);
     }
 
     @Transactional

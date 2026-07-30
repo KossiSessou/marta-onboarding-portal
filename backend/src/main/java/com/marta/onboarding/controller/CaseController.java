@@ -1,5 +1,6 @@
 package com.marta.onboarding.controller;
 
+import com.marta.onboarding.dto.cases.CaseProgressResponse;
 import com.marta.onboarding.dto.cases.CaseResponse;
 import com.marta.onboarding.dto.cases.CreateCaseRequest;
 import com.marta.onboarding.dto.cases.UpdateCaseRequest;
@@ -54,10 +55,32 @@ public class CaseController {
     }
 
     @GetMapping("/{id}")
-    @Operation(summary = "Get case by ID")
+    @Operation(summary = "Get full case detail (includes documents and PII)")
     public ResponseEntity<CaseResponse> getById(@PathVariable UUID id) {
         authorizer.require(Action.CASE_VIEW_DETAIL, id);
         return ResponseEntity.ok(caseService.getById(id));
+    }
+
+    /**
+     * §10 #5: "Any role can open a case and see, in one screen, exactly which step the intern is
+     * on and who is holding it up."
+     *
+     * The wide grant — Service Desk sees every case, POC their assigned ones — with no document
+     * contents, form contents, or PII (§3.1). Previously there was no such endpoint, so Service
+     * Desk could list every case via GET /api/cases and then 403 on each one.
+     */
+    @GetMapping("/{id}/progress")
+    @Operation(summary = "Get PII-free progress view of a case")
+    public ResponseEntity<CaseProgressResponse> getProgress(@PathVariable UUID id) {
+        authorizer.require(Action.CASE_VIEW_PROGRESS, id);
+        return ResponseEntity.ok(caseService.getProgress(id));
+    }
+
+    @PostMapping("/{id}/complete")
+    @Operation(summary = "Mark onboarding complete (BR-07, BR-08, BR-09)")
+    public ResponseEntity<CaseResponse> complete(@PathVariable UUID id) {
+        authorizer.require(Action.CASE_COMPLETE, id);
+        return ResponseEntity.ok(caseService.complete(id));
     }
 
     @PostMapping
@@ -75,20 +98,18 @@ public class CaseController {
         return ResponseEntity.ok(caseService.update(id, request));
     }
 
-    @DeleteMapping("/{id}")
-    @Operation(summary = "Delete a case")
-    public ResponseEntity<Void> delete(@PathVariable UUID id) {
-        authorizer.requireRole(com.marta.onboarding.domain.enums.Role.ADMIN);
-        caseService.delete(id);
-        return ResponseEntity.noContent().build();
-    }
+    // No delete endpoint. Cases cascade to tasks, documents, forms, signatures and
+    // reimbursements, so one call erased an intern's entire record with no audit row. BR-10
+    // models ending a case as a WITHDRAWN status transition, which PATCH already expresses and
+    // which leaves the history intact.
 
     @GetMapping("/templates")
     @Operation(summary = "List case templates")
     public ResponseEntity<PageResponse<CaseResponse>> listTemplates(
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size) {
-        authorizer.requireRole(com.marta.onboarding.domain.enums.Role.HR, com.marta.onboarding.domain.enums.Role.ADMIN);
+        // §3 groups templates with user management, and §8 defers the editors entirely.
+        authorizer.require(Action.USER_MANAGE);
         PageRequest pageRequest = PageRequest.of(page, size);
         return ResponseEntity.ok(toPageResponse(caseService.listTemplates(pageRequest)));
     }

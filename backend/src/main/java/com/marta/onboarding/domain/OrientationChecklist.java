@@ -25,8 +25,20 @@ public class OrientationChecklist extends Auditable {
     @JoinColumn(name = "intern_id", nullable = false)
     private User intern;
 
+    /**
+     * The case this checklist belongs to (V14).
+     *
+     * Previously keyed only on (intern, cohort), while the §5.2 date selection is keyed on the
+     * case — so nothing joined a checklist to the chosen date, and BR-08/BR-09 could not be
+     * enforced.
+     */
     @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "cohort_id", nullable = false)
+    @JoinColumn(name = "case_id", nullable = false)
+    private Case caseEntity;
+
+    @ManyToOne(fetch = FetchType.LAZY)
+    /** Optional — cohorts are deferred (§8) and nullable on the case. */
+    @JoinColumn(name = "cohort_id")
     private Cohort cohort;
 
     @Enumerated(EnumType.STRING)

@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { api, OrientationResponse, OnboardingDateOptionResponse } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
+import { formatLocalDate } from "@/lib/format";
 
 export default function OrientationPage() {
   const { can } = useAuth();
@@ -14,14 +15,14 @@ export default function OrientationPage() {
 
   useEffect(() => {
     Promise.all([
-      api.get<OrientationResponse[]>("/api/orientation/cohort/current").catch(() => []),
+      api.get<OrientationResponse[]>("/api/orientation/active").catch(() => []),
       api.get<OnboardingDateOptionResponse[]>("/api/onboarding-dates/options").catch(() => []),
     ])
       .then(([ori, dates]) => { setItems(ori); setDateOptions(dates); })
       .finally(() => setLoading(false));
   }, []);
 
-  if (loading) return <div className="p-10 text-marta-slate-500">Loading...</div>;
+  if (loading) return <div className="p-6 sm:p-10 text-marta-slate-500">Loading...</div>;
 
   const toggleItem = async (id: string, field: string, value: boolean) => {
     try {
@@ -61,12 +62,12 @@ export default function OrientationPage() {
   };
 
   return (
-    <div className="p-10">
+    <div className="p-6 sm:p-10">
       {/* Onboarding Date Options (§5.2) */}
       <div className="mb-8">
         <div className="flex items-center justify-between mb-4">
           <div>
-            <div className="font-archivo font-extrabold text-2xl">Onboarding Dates</div>
+            <h1 className="font-archivo font-extrabold text-2xl">Onboarding Dates</h1>
             <div className="text-sm text-marta-slate-500 mt-0.5">Publish date options for interns to select</div>
           </div>
           {can("PUBLISH_DATE") && (
@@ -120,7 +121,7 @@ export default function OrientationPage() {
             <div key={opt.id} className={`flex items-center gap-4 px-6 py-4 ${i < dateOptions.length - 1 ? "border-b border-marta-slate-100" : ""}`}>
               <div className="flex-1">
                 <div className="text-sm font-semibold">
-                  {new Date(opt.sessionDate).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" })}
+                  {formatLocalDate(opt.sessionDate, { weekday: "long", month: "long", day: "numeric", year: "numeric" })}
                 </div>
                 <div className="text-xs text-marta-slate-400 mt-0.5">
                   {opt.startTime?.slice(0, 5)} - {opt.endTime?.slice(0, 5)} · {opt.location} · {opt.selectedCount}/{opt.capacity} selected
@@ -154,7 +155,7 @@ export default function OrientationPage() {
       {/* Day-of Orientation Checklist (existing) */}
       <div>
         <div className="mb-4">
-          <div className="font-archivo font-extrabold text-2xl">Day-of Checklist</div>
+          <h2 className="font-archivo font-extrabold text-2xl">Day-of Checklist</h2>
           <div className="text-sm text-marta-slate-500 mt-0.5">Record day-of steps for orientation sessions</div>
         </div>
 
@@ -182,7 +183,7 @@ export default function OrientationPage() {
                   <button
                     key={chip.field}
                     onClick={() => toggleItem(item.id, chip.field, !chip.checked)}
-                    disabled={!can("ORIENTATION_RECORD")}
+                    disabled={!can("RECORD_DAY_OF")}
                     className={`text-xs font-bold px-3 py-1.5 rounded-lg border transition-colors ${
                       chip.checked
                         ? "bg-marta-green text-white border-marta-green"

@@ -1,8 +1,10 @@
 package com.marta.onboarding.policy;
 
 import com.marta.onboarding.domain.Case;
+import com.marta.onboarding.domain.Task;
 import com.marta.onboarding.domain.enums.Role;
 import com.marta.onboarding.exception.ResourceNotFoundException;
+import com.marta.onboarding.exception.UnauthenticatedException;
 import com.marta.onboarding.exception.UnauthorizedException;
 import com.marta.onboarding.repository.*;
 import com.marta.onboarding.security.UserDetailsImpl;
@@ -30,7 +32,6 @@ import java.util.UUID;
 public class Authorizer {
 
     private final CaseRepository caseRepository;
-    private final CaseAssignmentRepository assignmentRepository;
     private final TaskRepository taskRepository;
     private final DocumentRepository documentRepository;
     private final FormRepository formRepository;
@@ -77,60 +78,64 @@ public class Authorizer {
         return can(action, (UUID) null);
     }
 
+    /**
+     * Evaluate {@link PermissionMatrix} for the current user against a resource.
+     *
+     * All the role logic lives in the table now. This method's only job is turning a scope into
+     * a yes/no by checking ownership or assignment — which is why the two used to get tangled:
+     * the old implementation hand-wrote both concerns per action, and drifted from §3.
+     */
     public boolean can(Action action, UUID caseId) {
         UserDetailsImpl me = currentUser();
-        Role role = me.getRole();
+        Scope scope = PermissionMatrix.scopeOf(me.getRole(), action);
 
-        if (role == Role.ADMIN) return true;
-
-        return switch (action) {
-            case CASE_CREATE, CASE_COMPLETE,
-                 DOCUMENT_REVIEW, DOCUMENT_DELETE,
-                 ORIENTATION_SCHEDULE, ORIENTATION_RECORD,
-                 SIGNATURE_CAPTURE_HR,
-                 PUBLISH_DATE, RECORD_BADGE, RECORD_DAY_OF  -> role == Role.HR;
-
-            case CASE_VIEW_PROGRESS -> switch (role) {
-                case HR, SERVICE_DESK -> true; // §3.1: wide — SD sees all for queue
-                case INTERN     -> caseId != null && ownsCase(me.getId(), caseId);
-                case POC        -> caseId != null && isAssignedTo(me.getId(), caseId);
-                default         -> false;
-            };
-
-            case CASE_VIEW_DETAIL, TASK_VIEW, FORM_VIEW -> switch (role) {
-                case HR         -> true;
-                case INTERN     -> caseId != null && ownsCase(me.getId(), caseId);
-                case POC        -> caseId != null && isAssignedTo(me.getId(), caseId);
-                // §3.1: Service Desk gets progress but NOT detail (no PII)
-                default         -> false;
-            };
-
-            case CASE_EDIT -> role == Role.HR;
-
-            case TASK_CREATE, TASK_DELETE -> role == Role.HR;
-
-            case TASK_UPDATE -> role == Role.HR
-                || (caseId != null && isAssignedTo(me.getId(), caseId));
-
-            case DOCUMENT_UPLOAD, FORM_SUBMIT,
-                 SIGNATURE_SIGN_AS_INTERN,
-                 WATCH_VIDEO, SELECT_DATE     -> role == Role.INTERN
-                && caseId != null && ownsCase(me.getId(), caseId);
-
-            case REIMBURSEMENT_SUBMIT -> role == Role.INTERN
-                && caseId != null && ownsCase(me.getId(), caseId);
-
-            case REIMBURSEMENT_APPROVE -> role == Role.HR
-                || (role == Role.POC && caseId != null && isAssignedTo(me.getId(), caseId));
-
-            case MARK_SETUP -> role == Role.HR || role == Role.SERVICE_DESK;
-
-            case MARK_PREP -> role == Role.HR
-                || (role == Role.POC && caseId != null && isAssignedTo(me.getId(), caseId));
-
-            case USER_MANAGE, AUDIT_VIEW -> false; // ADMIN already returned true above
-            default -> false;
+        return switch (scope) {
+            case NONE     -> false;
+            case ALL      -> true;
+            case OWN      -> caseId != null && ownsCase(me.getId(), caseId);
+            case ASSIGNED -> caseId != null && isAssignedTo(me.getId(), caseId);
         };
+    }
+
+    /** Role-level grant, ignoring any specific resource. Drives the UI capability set. */
+    public boolean roleCan(Action action) {
+        return PermissionMatrix.grants(currentRole(), action);
+    }
+
+    // ── task ownership ─────────────────────────────────────────────────────
+
+    /**
+     * May the current user change this specific step? This is where §3's "Mark setup step
+     * complete" (SERVICE_DESK ✓) and "Mark supervisor prep step complete" (POC A) are
+     * actually enforced — the MARK_SETUP and MARK_PREP actions existed but were checked
+     * nowhere, and TASK_UPDATE resolved to `HR || isAssignedTo`, which denied Service Desk
+     * every write while the UI showed the control as enabled.
+     */
+    public boolean canUpdateTask(UUID taskId) {
+        Task task = taskRepository.findById(taskId)
+            .orElseThrow(() -> new ResourceNotFoundException("Task", "id", taskId));
+
+        UUID taskCaseId = task.getCaseEntity().getId();
+
+        // The matrix decides whether this role may touch steps at all, and at what breadth.
+        if (!can(Action.TASK_UPDATE, taskCaseId)) {
+            return false;
+        }
+
+        UserDetailsImpl me = currentUser();
+        Role role = me.getRole();
+        if (role == Role.ADMIN || role == Role.HR) return true;
+
+        // Beyond that, a role may only clear the steps it owns: §3's "Mark setup step complete"
+        // for SERVICE_DESK, "Mark supervisor prep step complete" for POC.
+        Action ownerAction = task.getOwnerRole() == Role.POC ? Action.MARK_PREP : Action.MARK_SETUP;
+        return role == task.getOwnerRole() && can(ownerAction, taskCaseId);
+    }
+
+    public void requireTaskUpdate(UUID taskId) {
+        if (!canUpdateTask(taskId)) {
+            throw new UnauthorizedException("Not permitted to update this step");
+        }
     }
 
     // ── child-resource case resolution ─────────────────────────────────────
@@ -173,9 +178,18 @@ public class Authorizer {
             .orElse(false);
     }
 
+    /**
+     * Is this user the case's assigned POC?
+     *
+     * Reads cases.poc_user_id. This previously consulted case_assignments, which no code path
+     * ever populated, so it always returned false and every POC permission routed through it
+     * denied — CASE_VIEW_PROGRESS, TASK_UPDATE, MARK_PREP, REIMBURSEMENT_APPROVE.
+     */
     public boolean isAssignedTo(UUID userId, UUID caseId) {
-        return assignmentRepository.findByCaseIdAndActiveTrue(caseId).stream()
-            .anyMatch(a -> a.getUser().getId().equals(userId));
+        return caseRepository.findById(caseId)
+            .map(Case::getPocUser)
+            .map(poc -> poc.getId().equals(userId))
+            .orElse(false);
     }
 
     public boolean ownsNotification(UUID userId, UUID notificationId) {
@@ -195,7 +209,8 @@ public class Authorizer {
     public UserDetailsImpl currentUser() {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         if (auth == null || !(auth.getPrincipal() instanceof UserDetailsImpl)) {
-            throw new UnauthorizedException("Not authenticated");
+            // 401, not 403 — the caller has no identity, so refreshing may fix it.
+            throw new UnauthenticatedException("Not authenticated");
         }
         return (UserDetailsImpl) auth.getPrincipal();
     }
@@ -224,12 +239,11 @@ public class Authorizer {
         return currentRole() == Role.POC;
     }
 
-    /** Role-only check (no resource). Use sparingly — prefer require(Action, caseId). */
-    public void requireRole(Role... roles) {
-        Role current = currentRole();
-        for (Role role : roles) {
-            if (current == role) return;
-        }
-        throw new UnauthorizedException("Insufficient permissions. Required: " + java.util.Arrays.toString(roles));
-    }
+    // requireRole(Role...) removed deliberately.
+    //
+    // It was a second, parallel enforcement style: 21 call sites hard-coded role lists that
+    // drifted from §3 — requireRole(ADMIN, HR) on user management let HR mint ADMIN accounts,
+    // and requireRole(POC) on a dashboard locked ADMIN out despite §2 making ADMIN a superset.
+    // Every route now goes through require(Action, resource), so the matrix is the only place
+    // permissions are expressed. Add a row to PermissionMatrix instead of a role list here.
 }

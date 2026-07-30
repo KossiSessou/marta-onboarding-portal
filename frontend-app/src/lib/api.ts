@@ -44,29 +44,32 @@ class ApiClient {
 
     // If 401 and we haven't retried, attempt token refresh
     if (response.status === 401 && !_retry && !noAuth) {
-      try {
-        const newToken = await this.doRefresh();
-        if (newToken) {
-          headers["Authorization"] = `Bearer ${newToken}`;
-          const retryResponse = await fetch(`${this.baseUrl}${endpoint}`, {
-            ...fetchOptions,
-            headers,
-          });
-          if (!retryResponse.ok) {
-            const error = await retryResponse.json().catch(() => ({ message: "Request failed" }));
-            throw new Error(error.message || `HTTP ${retryResponse.status}`);
-          }
-          if (retryResponse.status === 204) return undefined as T;
-          return retryResponse.json();
-        }
-      } catch {
-        // Refresh failed — clear tokens and redirect to login
-        this.clearTokens();
-        if (typeof window !== "undefined" && window.location.pathname !== "/") {
-              window.location.href = "/";
-        }
+      const newToken = await this.doRefresh();
+
+      // No refresh token, or the refresh itself was rejected. The session is over —
+      // clear it and send the user to login rather than surfacing a bare error string.
+      if (!newToken) {
+        this.endSession();
         throw new Error("Session expired");
       }
+
+      headers["Authorization"] = `Bearer ${newToken}`;
+      const retryResponse = await fetch(`${this.baseUrl}${endpoint}`, {
+        ...fetchOptions,
+        headers,
+      });
+
+      // Still unauthenticated after a successful refresh means the session is genuinely done.
+      if (retryResponse.status === 401) {
+        this.endSession();
+        throw new Error("Session expired");
+      }
+      if (!retryResponse.ok) {
+        const error = await retryResponse.json().catch(() => ({ message: "Request failed" }));
+        throw new Error(error.message || `HTTP ${retryResponse.status}`);
+      }
+      if (retryResponse.status === 204) return undefined as T;
+      return retryResponse.json();
     }
 
     if (!response.ok) {
@@ -126,6 +129,14 @@ class ApiClient {
     localStorage.removeItem("user");
   }
 
+  /** Drop local session state and bounce to login, unless we are already there. */
+  private endSession() {
+    this.clearTokens();
+    if (typeof window !== "undefined" && window.location.pathname !== "/") {
+      window.location.href = "/";
+    }
+  }
+
   get<T>(endpoint: string, options?: RequestOptions) {
     return this.request<T>(endpoint, { method: "GET", ...options });
   }
@@ -149,6 +160,65 @@ class ApiClient {
   delete<T>(endpoint: string, options?: RequestOptions) {
     return this.request<T>(endpoint, { method: "DELETE", ...options });
   }
+
+  /**
+   * Multipart upload. Deliberately does not set Content-Type — the browser must supply it with
+   * the multipart boundary, and the JSON default in `request` would corrupt the body.
+   */
+  async upload<T>(endpoint: string, file: File): Promise<T> {
+    const body = new FormData();
+    body.append("file", file);
+
+    const headers: Record<string, string> = {};
+    const token = this.getToken();
+    if (token) headers["Authorization"] = `Bearer ${token}`;
+
+    const response = await fetch(`${this.baseUrl}${endpoint}`, { method: "POST", headers, body });
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ message: "Upload failed" }));
+      throw new Error(error.message || `HTTP ${response.status}`);
+    }
+    return response.json();
+  }
+
+  /**
+   * Fetch a protected file and hand it to the browser as a download.
+   *
+   * Goes through fetch rather than a plain link because the endpoint needs the bearer token,
+   * and §7 forbids exposing direct storage URLs.
+   */
+  async download(endpoint: string, fallbackName: string): Promise<void> {
+    const headers: Record<string, string> = {};
+    const token = this.getToken();
+    if (token) headers["Authorization"] = `Bearer ${token}`;
+
+    const response = await fetch(`${this.baseUrl}${endpoint}`, { headers });
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({ message: "Download failed" }));
+      throw new Error(error.message || `HTTP ${response.status}`);
+    }
+
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    try {
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = filenameFromDisposition(response.headers.get("Content-Disposition"), fallbackName);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+}
+
+function filenameFromDisposition(header: string | null, fallback: string): string {
+  if (!header) return fallback;
+  const utf8 = /filename\*=UTF-8''([^;]+)/i.exec(header);
+  if (utf8) return decodeURIComponent(utf8[1]);
+  const plain = /filename="?([^";]+)"?/i.exec(header);
+  return plain ? plain[1] : fallback;
 }
 
 export const api = new ApiClient(API_BASE);
@@ -172,6 +242,29 @@ export function clearTokens() {
 
 export function setUser(user: User) {
   localStorage.setItem("user", JSON.stringify(user));
+}
+
+/**
+ * Map the server's identity payload onto the client User shape.
+ *
+ * `active` is hardcoded because /api/auth/me does not report it — the server has no
+ * INVITED/ACTIVE state yet, only a boolean plus a null-password sentinel. Revisit when
+ * user_status lands.
+ */
+export function toUser(res: AuthResponse): User {
+  return {
+    id: res.userId,
+    email: res.email,
+    name: res.name,
+    role: res.role,
+    active: true,
+    capabilities: res.capabilities,
+  };
+}
+
+/** Pull a displayable message off an unknown thrown value. */
+export function errorMessage(e: unknown, fallback = "Something went wrong"): string {
+  return e instanceof Error && e.message ? e.message : fallback;
 }
 
 export function getUser(): User | null {
@@ -208,24 +301,97 @@ export interface CaseResponse {
   title: string;
   description?: string;
   status: string;
-  priority: string;
   internId: string;
   internName: string;
-  cohortId: string;
-  cohortName: string;
+  /** Optional — cohorts are deferred (spec §8). */
+  cohortId?: string;
+  cohortName?: string;
   isTemplate: boolean;
+
+  // §1 Stage 1 — what HR records on acceptance
+  school?: string;
+  department?: string;
+  /** Date-only ("YYYY-MM-DD"). Never pass to `new Date()` — see formatLocalDate. */
+  internshipStartDate: string;
+  internshipEndDate?: string;
+  pocUserId?: string;
+  pocName?: string;
+  pocEmail?: string;
+
   dueDate?: string;
   offerAcceptedAt?: string;
   completedAt?: string;
   createdAt: string;
+  /** §10 #6: named blockers. Prefer this over the counters below. */
+  readiness?: Readiness;
   totalTasks: number;
   completedTasks: number;
   totalDocuments: number;
-  receivedDocuments: number;
+  /** BR-07 counts approvals, not uploads — an uploaded-but-unreviewed document is not done. */
+  approvedDocuments: number;
   totalSignatures: number;
   signedSignatures: number;
-  allDocumentsReceived: boolean;
+  allDocumentsApproved: boolean;
   allTasksCompleted: boolean;
+}
+
+export type OwnerRole = "INTERN" | "HR" | "SERVICE_DESK" | "POC" | "ADMIN";
+
+export type BlockerKind =
+  | "SETUP_STEP"
+  | "DOCUMENT"
+  | "FORM"
+  | "SIGNATURE"
+  | "VIDEO"
+  | "ONBOARDING_DATE";
+
+/** One named reason a case is not ready (BR-07). */
+export interface Blocker {
+  code: string;
+  label: string;
+  kind: BlockerKind;
+  owner: OwnerRole;
+  dueDate?: string;
+  overdue: boolean;
+}
+
+/**
+ * §10 #6: "When a case is not ready, the UI names the specific blockers rather than showing a
+ * percentage." Render `blockers`; `percentComplete` is only a coarse bar hint.
+ */
+export interface Readiness {
+  ready: boolean;
+  percentComplete: number;
+  blockers: Blocker[];
+}
+
+export interface StepProgress {
+  id: string;
+  code?: string;
+  title: string;
+  ownerRole: OwnerRole;
+  status: string;
+  blocking: boolean;
+  waived: boolean;
+  dueDate?: string;
+  overdue: boolean;
+  notes?: string;
+}
+
+/** The PII-free view behind CASE_VIEW_PROGRESS (§3.1). */
+export interface CaseProgressResponse {
+  id: string;
+  caseNumber: string;
+  internName: string;
+  department?: string;
+  status: string;
+  internshipStartDate: string;
+  internshipEndDate?: string;
+  pocName?: string;
+  onboardingDate?: string;
+  onboardingLocation?: string;
+  readiness: Readiness;
+  steps: StepProgress[];
 }
 
 export interface TaskResponse {
@@ -233,26 +399,48 @@ export interface TaskResponse {
   caseId: string;
   caseNumber?: string;
   internName?: string;
+  /** Stable step identity, e.g. IT_REQUEST_LAPTOP. Null for ad-hoc tasks. */
+  code?: string;
   title: string;
   description?: string;
+  /** Who owns this step — answers "who is holding it up?" (spec §10 #5). */
+  ownerRole: OwnerRole;
   status: string;
+  blocking: boolean;
+  waived: boolean;
+  waivedReason?: string;
+  notes?: string;
   dueDate?: string;
   completedAt?: string;
   createdAt: string;
 }
 
+export type DocumentStatus =
+  | "PENDING_UPLOAD"
+  | "UNDER_REVIEW"
+  | "APPROVED"
+  | "REJECTED"
+  | "CORRECTION_REQUESTED";
+
 export interface DocumentResponse {
   id: string;
   caseId: string;
+  caseNumber?: string;
+  internName?: string;
   type: string;
   label: string;
   direction: string;
-  storageKey?: string;
+  status: DocumentStatus;
+  version: number;
+  /** The storage key is never exposed — downloads go through the authorized endpoint. */
+  hasFile: boolean;
   mimeType?: string;
   fileSize?: number;
+  originalFilename?: string;
   required: boolean;
-  received: boolean;
-  approved: boolean;
+  reviewComment?: string;
+  reviewedByName?: string;
+  reviewedAt?: string;
   notes?: string;
   createdAt: string;
 }
@@ -350,9 +538,94 @@ export interface OnboardingVideoResponse {
   lastPositionSeconds: number;
 }
 
-export interface DashboardResponse {
-  type: string;
-  [key: string]: unknown;
+export interface InternDashboard {
+  type: "INTERN";
+  internName?: string;
+  caseNumber?: string;
+  internshipStartDate: string;
+  onboardingDate?: string;
+  readiness?: Readiness;
+  unreadNotifications: number;
+}
+
+export interface HrDashboard {
+  type: "HR";
+  activeCases: number;
+  documentsAwaitingReview: number;
+  overdueItems: number;
+  readyForOrientation: number;
+  recentCases: {
+    id: string;
+    caseNumber: string;
+    internName: string;
+    department?: string;
+    internshipStartDate: string;
+    status: string;
+    outstandingBlockers: number;
+    ready: boolean;
+  }[];
+}
+
+export interface ServiceDeskDashboard {
+  type: "SERVICE_DESK";
+  openSteps: number;
+  overdueSteps: number;
+  dueThisWeek: number;
+}
+
+export interface PocDashboard {
+  type: "POC";
+  assignedInterns: number;
+  internsWithBlockers: number;
+  interns: {
+    caseId: string;
+    name: string;
+    internshipStartDate: string;
+    onboardingDate?: string;
+    percentComplete: number;
+    outstandingBlockers: number;
+    ready: boolean;
+  }[];
+}
+
+export interface AdminDashboard {
+  type: "ADMIN";
+  totalUsers: number;
+  totalInterns: number;
+  invitedUsers: number;
+  activeCases: number;
+  notificationsPending: number;
+  notificationsFailed: number;
+}
+
+/**
+ * Discriminated union on `type`, supplied by the server.
+ *
+ * This replaces `{ type: string; [key: string]: unknown }`, which forced every consumer to cast
+ * through `any` — the source of 10 of the project's lint errors — and to sniff for fields rather
+ * than switch on a tag.
+ */
+export type DashboardResponse =
+  | InternDashboard
+  | HrDashboard
+  | ServiceDeskDashboard
+  | PocDashboard
+  | AdminDashboard;
+
+/** What HR records at §1 Stage 1, when a signed offer comes back by email. */
+export interface CreateCaseRequest {
+  title: string;
+  description?: string;
+  internId: string;
+  cohortId?: string;
+  school?: string;
+  department?: string;
+  /** Date-only "YYYY-MM-DD". The anchor for every derived deadline (BR-03). */
+  internshipStartDate: string;
+  internshipEndDate?: string;
+  pocUserId?: string;
+  /** BR-01: a case exists only after HR records offer acceptance. */
+  offerAcceptedAt: string;
 }
 
 export interface PageResponse<T> {

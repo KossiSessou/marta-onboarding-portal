@@ -4,22 +4,30 @@ import { useAuth } from "@/lib/auth-context";
 import { usePathname } from "next/navigation";
 import Link from "next/link";
 
-const NAV_ITEMS = [
-  { label: "Dashboard", href: "/dashboard", icon: "◧", roles: ["INTERN", "HR", "SERVICE_DESK", "POC", "ADMIN"] },
-  { label: "My Onboarding", href: "/onboarding", icon: "◇", roles: ["INTERN"] },
-  { label: "Cases", href: "/cases", icon: "▤", roles: ["HR", "ADMIN"] },
-  { label: "Queue", href: "/queue", icon: "☰", roles: ["SERVICE_DESK"] },
-  { label: "Orientation", href: "/orientation", icon: "◎", roles: ["HR", "ADMIN"] },
-  { label: "Admin", href: "/admin", icon: "⚙", roles: ["ADMIN"] },
+/**
+ * Nav driven by server-issued capabilities, not hardcoded role lists.
+ *
+ * The role arrays this replaces were the third copy of the §3 matrix and disagreed with the
+ * other two — notably granting HR "User Accounts", which §3 reserves for ADMIN. `capability:
+ * null` means "any signed-in user".
+ */
+const NAV_ITEMS: { label: string; href: string; icon: string; capability: string | null }[] = [
+  { label: "Dashboard", href: "/dashboard", icon: "◧", capability: null },
+  { label: "My Onboarding", href: "/onboarding", icon: "◇", capability: "WATCH_VIDEO" },
+  { label: "Cases", href: "/cases", icon: "▤", capability: "CASE_EDIT" },
+  { label: "My Interns", href: "/my-interns", icon: "◫", capability: "MARK_PREP" },
+  { label: "Queue", href: "/queue", icon: "☰", capability: "MARK_SETUP" },
+  { label: "Orientation", href: "/orientation", icon: "◎", capability: "RECORD_DAY_OF" },
+  { label: "User Accounts", href: "/admin", icon: "⚙", capability: "USER_MANAGE" },
 ];
 
 export default function Sidebar() {
-  const { user, logout } = useAuth();
+  const { user, logout, can } = useAuth();
   const pathname = usePathname();
 
   if (!user) return null;
 
-  const filtered = NAV_ITEMS.filter((item) => item.roles.includes(user.role));
+  const filtered = NAV_ITEMS.filter((item) => item.capability === null || can(item.capability));
   const initials = user.name.split(" ").map((n) => n[0]).join("").toUpperCase();
 
   return (

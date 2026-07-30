@@ -26,11 +26,37 @@ public interface CaseRepository extends JpaRepository<Case, UUID> {
 
     List<Case> findByStatus(CaseStatus status);
 
-    @Query("SELECT c FROM Case c JOIN c.assignments a WHERE a.user.id = :userId AND a.active = true")
+    /**
+     * Cases this POC supervises.
+     *
+     * Reads cases.poc_user_id, not case_assignments. Nothing ever created an assignment row —
+     * no service built one and no migration seeded one — so this query returned empty for
+     * every POC, which is why the whole role appeared inert. §1 Stage 1 records a single
+     * "assigned POC", so one FK on the case is the honest model.
+     */
+    @Query("SELECT c FROM Case c WHERE c.pocUser.id = :userId AND c.isTemplate = false")
     Page<Case> findAssignedCases(@Param("userId") UUID userId, Pageable pageable);
 
     @Query("SELECT c FROM Case c WHERE c.status NOT IN ('COMPLETE', 'WITHDRAWN') AND c.isTemplate = false")
     Page<Case> findOpenCases(Pageable pageable);
+
+    /**
+     * Next case number, from a sequence (V15).
+     *
+     * Replaces count()+1, which raced and reused numbers after a deletion. nextval is atomic and
+     * monotonic, so two concurrent creations can never collide.
+     */
+    @Query(value = "SELECT nextval('case_number_seq')", nativeQuery = true)
+    long nextCaseSequence();
+
+    /** BR-02: one non-terminal case per intern. Backed by a partial unique index (V8). */
+    @Query("""
+        SELECT count(c) > 0 FROM Case c
+        WHERE c.intern.id = :internId
+          AND c.isTemplate = false
+          AND c.status NOT IN ('COMPLETE', 'WITHDRAWN')
+        """)
+    boolean existsActiveCaseForIntern(@Param("internId") UUID internId);
 
     long countByInternIdAndStatus(UUID internId, CaseStatus status);
 

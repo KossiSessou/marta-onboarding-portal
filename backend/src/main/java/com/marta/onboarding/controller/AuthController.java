@@ -23,9 +23,9 @@ public class AuthController {
 
     @PostMapping("/activate")
     @Operation(summary = "Activate account and set password")
-    public ResponseEntity<Map<String, String>> activate(@Valid @RequestBody ActivateRequest request) {
-        authService.activate(request);
-        return ResponseEntity.ok(Map.of("message", "Account activated successfully"));
+    public ResponseEntity<AuthResponse> activate(@Valid @RequestBody ActivateRequest request) {
+        AuthResponse response = authService.activate(request);
+        return ResponseEntity.ok(response);
     }
 
     @PostMapping("/login")

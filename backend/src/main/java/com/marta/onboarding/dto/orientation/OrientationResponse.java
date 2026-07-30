@@ -12,6 +12,8 @@ import java.util.UUID;
 public class OrientationResponse {
 
     private UUID id;
+    private UUID caseId;
+    private String caseNumber;
     private UUID internId;
     private String internName;
     private UUID cohortId;

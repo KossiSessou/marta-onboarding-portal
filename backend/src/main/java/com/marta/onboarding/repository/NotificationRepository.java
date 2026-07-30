@@ -24,4 +24,26 @@ public interface NotificationRepository extends JpaRepository<Notification, UUID
         @Param("userId") UUID userId,
         @Param("category") NotificationCategory category
     );
+
+    /** §4 Admin: the notification delivery log, now that status exists (V11). */
+    int countByStatus(com.marta.onboarding.domain.enums.NotificationStatus status);
+
+    /** Idempotency guard for scheduler sweeps (§6). */
+    boolean existsByDedupeKey(String dedupeKey);
+
+    /**
+     * Claim a batch of undelivered rows for the sender.
+     *
+     * SKIP LOCKED so multiple instances can share the queue without double-sending, and
+     * without one slow send blocking the rest.
+     */
+    @Query(value = """
+        SELECT * FROM notifications
+        WHERE status = 'PENDING'
+          AND (next_attempt_at IS NULL OR next_attempt_at <= now())
+        ORDER BY created_at
+        LIMIT :limit
+        FOR UPDATE SKIP LOCKED
+        """, nativeQuery = true)
+    List<Notification> claimPending(@Param("limit") int limit);
 }

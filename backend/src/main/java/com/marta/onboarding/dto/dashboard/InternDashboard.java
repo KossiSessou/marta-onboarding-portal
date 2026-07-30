@@ -1,52 +1,35 @@
 package com.marta.onboarding.dto.dashboard;
 
+import com.marta.onboarding.dto.readiness.Readiness;
 import lombok.Builder;
 import lombok.Data;
 
-import java.util.List;
+import java.time.LocalDate;
 
+/**
+ * The intern's landing summary.
+ *
+ * Deliberately thin: /onboarding is "the main screen of the product" per §4, and duplicating it
+ * here would mean two places to keep correct. This answers "what now?" and links onward.
+ *
+ * `type` is an explicit discriminator. The frontend used to sniff for the presence of `phases`,
+ * but Jackson is configured `default-property-inclusion: non_null`, so unpopulated object and list
+ * fields vanish from the JSON entirely — and the intern branch never rendered.
+ */
 @Data
 @Builder
 public class InternDashboard {
 
-    private String welcomeMessage;
-    private PhaseProgress[] phases;
-    private List<TaskSummary> upcomingTasks;
-    private DocumentSummary documents;
+    @Builder.Default
+    private String type = "INTERN";
+
+    private String internName;
+    private String caseNumber;
+    private LocalDate internshipStartDate;
+    private LocalDate onboardingDate;
+
+    /** §10 #6: named blockers, so the summary says what is actually outstanding. */
+    private Readiness readiness;
+
     private int unreadNotifications;
-    private List<RecentActivity> recentActivity;
-
-    @Data
-    @Builder
-    public static class PhaseProgress {
-        private int phase;
-        private String label;
-        private String color;
-        private int percentComplete;
-        private String status;
-    }
-
-    @Data
-    @Builder
-    public static class TaskSummary {
-        private String title;
-        private String dueDate;
-        private String status;
-    }
-
-    @Data
-    @Builder
-    public static class DocumentSummary {
-        private int total;
-        private int received;
-        private boolean allReceived;
-    }
-
-    @Data
-    @Builder
-    public static class RecentActivity {
-        private String type;
-        private String title;
-        private String timestamp;
-    }
 }

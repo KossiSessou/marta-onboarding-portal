@@ -36,9 +36,13 @@ public class ReimbursementController {
     @GetMapping("/interns/{internId}/reimbursements")
     @Operation(summary = "List reimbursements for an intern")
     public ResponseEntity<List<ReimbursementResponse>> listByIntern(@PathVariable UUID internId) {
-        // Self, HR, ADMIN, or assigned POC
+        // Self, or a role that reviews reimbursements.
+        //
+        // `!isPoc()` let any POC read any intern's expense claims. Assignment is per-case and
+        // this route is per-intern, so there is nothing to scope against here — narrow to the
+        // approver grant rather than waving every POC through.
         if (!authorizer.currentUserId().equals(internId)
-            && !authorizer.isAdmin() && !authorizer.isHr() && !authorizer.isPoc()) {
+            && !authorizer.can(Action.REIMBURSEMENT_APPROVE)) {
             throw new com.marta.onboarding.exception.UnauthorizedException("Not permitted");
         }
         return ResponseEntity.ok(reimbursementService.listByIntern(internId));
@@ -47,7 +51,8 @@ public class ReimbursementController {
     @GetMapping("/reimbursements/pending")
     @Operation(summary = "List pending reimbursements")
     public ResponseEntity<List<ReimbursementResponse>> listPending() {
-        authorizer.requireRole(com.marta.onboarding.domain.enums.Role.HR, com.marta.onboarding.domain.enums.Role.ADMIN);
+        // Collection endpoint, so no resource to scope against: this is the role-level grant.
+        authorizer.require(Action.REIMBURSEMENT_APPROVE);
         return ResponseEntity.ok(reimbursementService.listPending());
     }
 

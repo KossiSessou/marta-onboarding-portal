@@ -9,7 +9,11 @@ import {
   OnboardingVideoResponse,
   OnboardingDateOptionResponse,
   OnboardingDateSelectionResponse,
+  errorMessage,
 } from "@/lib/api";
+import { formatInstant, formatLocalDate, ownerLabel } from "@/lib/format";
+import DocumentRow from "@/components/DocumentRow";
+import BlockerList from "@/components/BlockerList";
 
 const PHASES = ["Documents", "Tech Prep", "Orientation", "Complete"];
 
@@ -40,6 +44,7 @@ export default function OnboardingPage() {
   const [mySelection, setMySelection] = useState<OnboardingDateSelectionResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [selectingDate, setSelectingDate] = useState(false);
+  const [actionError, setActionError] = useState("");
 
   useEffect(() => {
     async function load() {
@@ -80,7 +85,7 @@ export default function OnboardingPage() {
       );
       setMySelection(res);
     } catch (e) {
-      console.error(e);
+      setActionError(errorMessage(e, "Could not select that date"));
     } finally {
       setSelectingDate(false);
     }
@@ -95,7 +100,7 @@ export default function OnboardingPage() {
       );
       setVideos((prev) => prev.map((v) => (v.code === videoCode ? res : v)));
     } catch (e) {
-      console.error(e);
+      setActionError(errorMessage(e, "Could not record that video"));
     }
   }
 
@@ -103,18 +108,24 @@ export default function OnboardingPage() {
   if (!caseData) return <div className="p-10 text-marta-slate-500">No onboarding case found</div>;
 
   const phaseIdx = getPhaseIndex(caseData.status);
-  const completedTasks = tasks.filter((t) => t.status === "COMPLETED").length;
-  const completedDocs = documents.filter((d) => d.approved).length;
-  const completedVideos = videos.filter((v) => v.watched).length;
+
+  // Only the intern's own steps belong on this screen. The four §5.5 setup steps are owned by
+  // Service Desk and HR — showing them here told the intern to "Request laptop" and "Apply for
+  // building badge", work they cannot perform, and dragged their progress down with it.
+  const myTasks = tasks.filter((t) => t.ownerRole === "INTERN");
+  const othersTasks = tasks.filter((t) => t.ownerRole !== "INTERN");
+
+  const completedTasks = myTasks.filter((t) => t.status === "COMPLETED").length;
+  const completedDocs = documents.filter((d) => d.status === "APPROVED").length;
   const requiredVideos = videos.filter((v) => v.required);
   const requiredCompleted = requiredVideos.filter((v) => v.watched).length;
-  const totalItems = tasks.length + documents.length + requiredVideos.length + 1; // +1 for date selection
+  const totalItems = myTasks.length + documents.length + requiredVideos.length + 1; // +1 for date selection
   const completedItems = completedTasks + completedDocs + requiredCompleted + (mySelection ? 1 : 0);
   const percent = totalItems > 0 ? Math.round((completedItems / totalItems) * 100) : 0;
 
-  // Attention items: tasks due soon or overdue, sorted by due date
+  // Attention items: the intern's own open steps, soonest first
   const now = new Date();
-  const attentionItems = tasks
+  const attentionItems = myTasks
     .filter((t) => t.status !== "COMPLETED" && t.dueDate)
     .sort((a, b) => new Date(a.dueDate!).getTime() - new Date(b.dueDate!).getTime());
 
@@ -123,7 +134,13 @@ export default function OnboardingPage() {
       {/* Hero */}
       <div className="bg-gradient-to-br from-marta-navy to-marta-blue p-8 text-white">
         <div className="text-sm text-blue-200 font-semibold tracking-wide uppercase">My Onboarding</div>
-        <div className="font-archivo font-extrabold text-3xl mt-1">{percent}% Complete</div>
+        {/*
+          §10 #6 prohibits a bare percentage as the answer. The number is a progress hint; the
+          blocker list below is what actually tells the intern what to do.
+        */}
+        <h1 className="font-archivo font-extrabold text-3xl mt-1">
+          {caseData.readiness?.ready ? "You're all set" : `${caseData.readiness?.percentComplete ?? percent}% complete`}
+        </h1>
         <div className="text-sm text-blue-100 mt-1">Case {caseData.caseNumber}</div>
       </div>
 
@@ -149,6 +166,16 @@ export default function OnboardingPage() {
       </div>
 
       <div className="max-w-3xl mx-auto p-8 space-y-6">
+        {/* §10 #6: what is outstanding, named. Replaces a percentage-only hero. */}
+        <div>
+          <div className="font-archivo font-bold text-base mb-3">What&apos;s left</div>
+          <BlockerList
+            readiness={caseData.readiness}
+            showOwner={false}
+            readyMessage="Everything's done — see you on your onboarding date."
+          />
+        </div>
+
         {/* Needs attention */}
         {attentionItems.length > 0 && (
           <div>
@@ -177,25 +204,24 @@ export default function OnboardingPage() {
             <div className="font-archivo font-bold text-base">Documents</div>
             <span className="text-xs text-marta-slate-400">{completedDocs} of {documents.length} approved</span>
           </div>
+          {actionError && (
+            <div className="bg-red-50 border border-red-200 text-marta-red text-sm p-3 rounded-xl mb-3 flex items-start justify-between gap-3">
+              <span>{actionError}</span>
+              <button onClick={() => setActionError("")} aria-label="Dismiss" className="font-bold">×</button>
+            </div>
+          )}
           <div className="bg-white border border-marta-slate-200 rounded-2xl overflow-hidden">
-            {documents.map((doc, i) => (
-              <div key={doc.id} className={`flex items-center gap-3.5 px-5 py-3.5 ${i < documents.length - 1 ? "border-b border-marta-slate-100" : ""}`}>
-                <div className={`w-5 h-5 rounded-full flex items-center justify-center text-xs ${
-                  doc.approved ? "bg-marta-green text-white" :
-                  doc.received ? "bg-marta-blue text-white" :
-                  "border-2 border-marta-slate-300"
-                }`}>
-                  {doc.approved ? "✓" : doc.received ? "⋯" : ""}
-                </div>
-                <div className="flex-1 text-sm">{doc.label}</div>
-                <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-md ${
-                  doc.approved ? "bg-green-50 text-marta-green" :
-                  doc.received ? "bg-blue-50 text-marta-blue" :
-                  "bg-red-50 text-marta-red"
-                }`}>
-                  {doc.approved ? "Approved" : doc.received ? "Under review" : "Not submitted"}
-                </span>
-              </div>
+            {documents.map((doc) => (
+              <DocumentRow
+                key={doc.id}
+                doc={doc}
+                canUpload
+                canReview={false}
+                onChanged={(updated) =>
+                  setDocuments((prev) => prev.map((d) => (d.id === updated.id ? updated : d)))
+                }
+                onError={setActionError}
+              />
             ))}
             {documents.length === 0 && (
               <div className="px-5 py-4 text-sm text-marta-slate-400">No documents required</div>
@@ -206,8 +232,13 @@ export default function OnboardingPage() {
         {/* Onboarding Videos (§5.1) */}
         <div>
           <div className="flex items-center justify-between mb-3">
-            <div className="font-archivo font-bold text-base">Onboarding Videos</div>
-            <span className="text-xs text-marta-slate-400">{requiredCompleted} of {requiredVideos.length} required watched</span>
+            <div>
+              <div className="font-archivo font-bold text-base">Onboarding Videos</div>
+              <div className="text-[11px] text-marta-slate-400">
+                You confirm these yourself — we don&apos;t track playback.
+              </div>
+            </div>
+            <span className="text-xs text-marta-slate-400">{requiredCompleted} of {requiredVideos.length} required confirmed</span>
           </div>
           <div className="bg-white border border-marta-slate-200 rounded-2xl overflow-hidden">
             {videos.map((v, i) => (
@@ -227,16 +258,26 @@ export default function OnboardingPage() {
                 {v.required && (
                   <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-orange-50 text-marta-orange">Required</span>
                 )}
+                {/*
+                  §5.1: "if you cannot verify watch-through from the player, record intern
+                  self-attestation and label it as such in the UI rather than implying
+                  verification you don't have." There is no player here and lastPositionSeconds
+                  is always 0, so this is an attestation and says so — it previously showed a
+                  play glyph and the word "Watched", implying a verification that never happened.
+                */}
                 {!v.watched && (
                   <button
                     onClick={() => markVideoComplete(v.code)}
                     className="text-xs font-semibold text-marta-blue hover:underline cursor-pointer"
                   >
-                    Mark watched
+                    I&apos;ve watched this
                   </button>
                 )}
                 {v.watched && (
-                  <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-md bg-green-50 text-marta-green">Watched</span>
+                  <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-md bg-green-50 text-marta-green"
+                        title="Recorded from your own confirmation, not verified playback">
+                    Self-confirmed
+                  </span>
                 )}
               </div>
             ))}
@@ -252,7 +293,7 @@ export default function OnboardingPage() {
             <div className="font-archivo font-bold text-base">Onboarding Date</div>
             {mySelection && (
               <span className="text-xs font-semibold text-marta-green">
-                Selected: {new Date(mySelection.sessionDate).toLocaleDateString()} {mySelection.startTime?.slice(0, 5)} - {mySelection.endTime?.slice(0, 5)}
+                Selected: {formatLocalDate(mySelection.sessionDate)} {mySelection.startTime?.slice(0, 5)} - {mySelection.endTime?.slice(0, 5)}
               </span>
             )}
           </div>
@@ -269,7 +310,8 @@ export default function OnboardingPage() {
                   </div>
                   <div className="flex-1">
                     <div className="text-sm font-semibold">
-                      {new Date(opt.sessionDate).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })}
+                      {/* Date-only value — new Date() here rendered the previous day. */}
+                      {formatLocalDate(opt.sessionDate, { weekday: "long", month: "long", day: "numeric" })}
                     </div>
                     <div className="text-xs text-marta-slate-400">{opt.startTime?.slice(0, 5)} - {opt.endTime?.slice(0, 5)} · {opt.location}</div>
                   </div>
@@ -304,12 +346,12 @@ export default function OnboardingPage() {
         {/* Tasks */}
         <div>
           <div className="flex items-center justify-between mb-3">
-            <div className="font-archivo font-bold text-base">Tasks</div>
-            <span className="text-xs text-marta-slate-400">{completedTasks} of {tasks.length} done</span>
+            <div className="font-archivo font-bold text-base">Your Tasks</div>
+            <span className="text-xs text-marta-slate-400">{completedTasks} of {myTasks.length} done</span>
           </div>
           <div className="bg-white border border-marta-slate-200 rounded-2xl overflow-hidden">
-            {tasks.map((task, i) => (
-              <div key={task.id} className={`flex items-center gap-3.5 px-5 py-3.5 ${i < tasks.length - 1 ? "border-b border-marta-slate-100" : ""}`}>
+            {myTasks.map((task, i) => (
+              <div key={task.id} className={`flex items-center gap-3.5 px-5 py-3.5 ${i < myTasks.length - 1 ? "border-b border-marta-slate-100" : ""}`}>
                 <div className={`w-5 h-5 rounded-full flex items-center justify-center text-xs ${
                   task.status === "COMPLETED" ? "bg-marta-green text-white" :
                   task.status === "IN_PROGRESS" ? "bg-marta-blue text-white" :
@@ -319,13 +361,14 @@ export default function OnboardingPage() {
                 </div>
                 <div className="flex-1">
                   <div className={`text-sm ${task.status === "COMPLETED" ? "text-marta-slate-400 line-through" : ""}`}>{task.title}</div>
-                  {task.description && !task.description.startsWith("IT_") && !task.description.startsWith("HR_") && (
+                  {/* No more startsWith("IT_") filtering — the code lives in its own column now. */}
+                  {task.description && (
                     <div className="text-xs text-marta-slate-400 mt-0.5">{task.description}</div>
                   )}
                 </div>
                 {task.dueDate && (
                   <span className={`text-xs ${new Date(task.dueDate) < now ? "text-marta-red font-semibold" : "text-marta-slate-500"}`}>
-                    Due {new Date(task.dueDate).toLocaleDateString()}
+                    Due {formatInstant(task.dueDate)}
                   </span>
                 )}
                 <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-md ${
@@ -337,11 +380,55 @@ export default function OnboardingPage() {
                 </span>
               </div>
             ))}
-            {tasks.length === 0 && (
-              <div className="px-5 py-4 text-sm text-marta-slate-400">No tasks assigned</div>
+            {myTasks.length === 0 && (
+              <div className="px-5 py-4 text-sm text-marta-slate-400">Nothing for you to do here right now</div>
             )}
           </div>
         </div>
+
+        {/*
+          §1's one-line summary: everyone needs to see where an intern is in the process. These
+          steps belong to other teams — visible so the intern knows what is in flight, read-only
+          because they cannot action them and must not be nagged about them.
+        */}
+        {othersTasks.length > 0 && (
+          <div>
+            <div className="font-archivo font-bold text-base mb-3">Being handled for you</div>
+            <div className="bg-white border border-marta-slate-200 rounded-2xl overflow-hidden">
+              {othersTasks.map((task, i) => (
+                <div key={task.id} className={`flex items-center gap-3.5 px-5 py-3 ${i < othersTasks.length - 1 ? "border-b border-marta-slate-100" : ""}`}>
+                  <div className={`w-5 h-5 rounded-full flex items-center justify-center text-xs ${
+                    task.status === "COMPLETED" ? "bg-marta-green text-white" : "border-2 border-marta-slate-200"
+                  }`}>
+                    {task.status === "COMPLETED" ? "✓" : ""}
+                  </div>
+                  <div className="flex-1 text-sm text-marta-slate-600">{task.title}</div>
+                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-marta-slate-100 text-marta-slate-600">
+                    {ownerLabel(task.ownerRole)}
+                  </span>
+                  <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-md ${
+                    task.status === "COMPLETED" ? "bg-green-50 text-marta-green" : "bg-slate-50 text-marta-slate-500"
+                  }`}>
+                    {task.status === "COMPLETED" ? "Done" : "In progress"}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* §4 lists POC name and email as required content on this screen. */}
+        {caseData.pocName && (
+          <div className="bg-white border border-marta-slate-200 rounded-2xl px-5 py-4">
+            <div className="text-xs font-semibold uppercase tracking-wide text-marta-slate-400 mb-1">Your supervisor</div>
+            <div className="text-sm font-semibold">{caseData.pocName}</div>
+            {caseData.pocEmail && (
+              <a href={`mailto:${caseData.pocEmail}`} className="text-sm text-marta-blue hover:underline">
+                {caseData.pocEmail}
+              </a>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

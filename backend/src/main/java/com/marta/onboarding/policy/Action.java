@@ -28,10 +28,19 @@ public enum Action {
     RECORD_DAY_OF,
     SIGNATURE_CAPTURE_HR,
     SIGNATURE_SIGN_AS_INTERN,
-    ORIENTATION_SCHEDULE,
-    ORIENTATION_RECORD,
+    // ORIENTATION_SCHEDULE and ORIENTATION_RECORD are gone. The first described HR assigning
+    // interns to sessions, which §5.2 inverts — HR publishes options (PUBLISH_DATE) and the
+    // intern selects (SELECT_DATE). The second duplicated RECORD_DAY_OF: two actions, one
+    // concept, both guarding the same day-of checklist.
     REIMBURSEMENT_SUBMIT,
     REIMBURSEMENT_APPROVE,
     USER_MANAGE,
+    /**
+     * Create an INTERN account and issue its activation code — §1 Stage 1, step 4.
+     *
+     * Deliberately narrower than USER_MANAGE, which §3 reserves for ADMIN. HR must be able to
+     * invite an intern without also being able to create an ADMIN.
+     */
+    INTERN_INVITE,
     AUDIT_VIEW
 }

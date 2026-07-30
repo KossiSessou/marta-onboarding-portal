@@ -1,5 +1,6 @@
 package com.marta.onboarding.service;
 
+import com.azure.core.util.BinaryData;
 import com.azure.storage.blob.BlobClient;
 import com.azure.storage.blob.BlobContainerClient;
 import lombok.RequiredArgsConstructor;
@@ -36,12 +37,25 @@ public class StorageService {
         log.info("Deleted file from azure://{}/{}", blobContainerClient.getBlobContainerName(), key);
     }
 
-    public String generateKey(String prefix, String originalFilename) {
-        String ext = "";
-        int dotIndex = originalFilename.lastIndexOf('.');
-        if (dotIndex > 0) {
-            ext = originalFilename.substring(dotIndex);
-        }
-        return prefix + "/" + UUID.randomUUID() + ext;
+    /**
+     * Opaque storage key. Callers pass an already-sanitized filename (see
+     * {@link UploadedFile}); the UUID keeps keys unguessable and collision-free, so a
+     * resubmission never overwrites the previous version's blob.
+     *
+     * The previous implementation spliced the caller's raw extension onto the key and threw NPE
+     * when the browser sent no filename.
+     */
+    public String generateKey(String prefix, String safeFilename) {
+        String suffix = safeFilename == null || safeFilename.isBlank() ? "" : "-" + safeFilename;
+        return prefix + "/" + UUID.randomUUID() + suffix;
+    }
+
+    public void upload(String key, byte[] content, String contentType) {
+        BlobClient blobClient = blobContainerClient.getBlobClient(key);
+        blobClient.upload(BinaryData.fromBytes(content), true);
+        blobClient.setHttpHeaders(new com.azure.storage.blob.models.BlobHttpHeaders()
+            .setContentType(contentType));
+        log.info("Uploaded {} bytes to azure://{}/{}", content.length,
+            blobContainerClient.getBlobContainerName(), key);
     }
 }

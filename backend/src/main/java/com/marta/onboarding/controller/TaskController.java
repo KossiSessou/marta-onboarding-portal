@@ -54,16 +54,15 @@ public class TaskController {
     @PatchMapping("/{id}")
     @Operation(summary = "Update a task")
     public ResponseEntity<TaskResponse> update(@PathVariable UUID id, @Valid @RequestBody UpdateTaskRequest request) {
-        UUID caseId = authorizer.caseIdOfTask(id);
-        authorizer.require(Action.TASK_UPDATE, caseId);
+        // Owner-aware: only the role that owns this step may change it.
+        authorizer.requireTaskUpdate(id);
         return ResponseEntity.ok(taskService.update(id, request));
     }
 
     @DeleteMapping("/{id}")
     @Operation(summary = "Delete a task")
     public ResponseEntity<Void> delete(@PathVariable UUID id) {
-        UUID caseId = authorizer.caseIdOfTask(id);
-        authorizer.requireRole(com.marta.onboarding.domain.enums.Role.HR, com.marta.onboarding.domain.enums.Role.ADMIN);
+        authorizer.require(Action.TASK_DELETE, authorizer.caseIdOfTask(id));
         taskService.delete(id);
         return ResponseEntity.noContent().build();
     }

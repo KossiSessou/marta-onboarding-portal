@@ -16,7 +16,11 @@ public interface UserRepository extends JpaRepository<User, UUID> {
 
     Optional<User> findByEmail(String email);
 
-    Optional<User> findByActivationToken(String token);
+    int countByUserStatus(com.marta.onboarding.domain.enums.UserStatus status);
+
+    Optional<User> findByActivationCode(String activationCode);
+
+    Optional<User> findByResetToken(String resetToken);
 
     Optional<User> findByMartaId(String martaId);
 

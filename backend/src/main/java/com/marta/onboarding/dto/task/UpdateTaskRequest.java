@@ -11,5 +11,9 @@ public class UpdateTaskRequest {
     private String title;
     private String description;
     private TaskStatus status;
+
+    /** §4: the Service Desk queue carries a notes field. */
+    private String notes;
+
     private Instant dueDate;
 }

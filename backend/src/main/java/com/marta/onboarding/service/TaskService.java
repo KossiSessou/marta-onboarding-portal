@@ -2,6 +2,7 @@ package com.marta.onboarding.service;
 
 import com.marta.onboarding.domain.Case;
 import com.marta.onboarding.domain.Task;
+import com.marta.onboarding.domain.enums.Role;
 import com.marta.onboarding.domain.enums.TaskStatus;
 import com.marta.onboarding.dto.task.CreateTaskRequest;
 import com.marta.onboarding.dto.task.TaskResponse;
@@ -23,6 +24,7 @@ public class TaskService {
 
     private final TaskRepository taskRepository;
     private final CaseRepository caseRepository;
+    private final AuditService auditService;
 
     @Transactional(readOnly = true)
     public List<TaskResponse> listByCase(UUID caseId) {
@@ -47,6 +49,7 @@ public class TaskService {
             .caseEntity(caseEntity)
             .title(request.getTitle())
             .description(request.getDescription())
+            .ownerRole(request.getOwnerRole() != null ? request.getOwnerRole() : Role.INTERN)
             .dueDate(request.getDueDate())
             .build();
 
@@ -60,15 +63,29 @@ public class TaskService {
 
         if (request.getTitle() != null) task.setTitle(request.getTitle());
         if (request.getDescription() != null) task.setDescription(request.getDescription());
+        TaskStatus statusBefore = task.getStatus();
+
         if (request.getStatus() != null) {
             task.setStatus(request.getStatus());
-            if (request.getStatus() == TaskStatus.COMPLETED) {
-                task.setCompletedAt(Instant.now());
-            }
+            // Moving off COMPLETED must clear the timestamp, or a reopened step keeps
+            // claiming it finished.
+            task.setCompletedAt(request.getStatus() == TaskStatus.COMPLETED ? Instant.now() : null);
         }
+        if (request.getNotes() != null) task.setNotes(request.getNotes());
         if (request.getDueDate() != null) task.setDueDate(request.getDueDate());
 
-        return toResponse(taskRepository.save(task));
+        Task saved = taskRepository.save(task);
+
+        // BR-11. This is the row that answers "who marked the laptop request done, and when?"
+        if (request.getStatus() != null && request.getStatus() != statusBefore) {
+            auditService.record("TASK_STATUS_CHANGED", "Task", saved.getId(),
+                saved.getCaseEntity().getId(),
+                (saved.getCode() != null ? saved.getCode() : saved.getTitle())
+                    + ": " + statusBefore + " → " + request.getStatus(),
+                AuditService.change("status", statusBefore, request.getStatus()));
+        }
+
+        return toResponse(saved);
     }
 
     @Transactional
@@ -112,6 +129,39 @@ public class TaskService {
     }
 
     @Transactional(readOnly = true)
+    public List<TaskResponse> findUpcomingForIntern(UUID internId, int daysAhead) {
+        Instant now = Instant.now();
+        Instant deadline = now.plusSeconds(daysAhead * 86400L);
+        return taskRepository.findUpcomingForIntern(internId, now, deadline).stream()
+            .map(this::toResponse)
+            .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<TaskResponse> findOverdueForIntern(UUID internId) {
+        return taskRepository.findOverdueForIntern(internId, Instant.now()).stream()
+            .map(this::toResponse)
+            .toList();
+    }
+
+    /** §4: the Service Desk queue, scoped to the steps that role actually owns. */
+    @Transactional(readOnly = true)
+    public List<TaskResponse> findUpcomingByOwnerRole(Role ownerRole, int daysAhead) {
+        Instant now = Instant.now();
+        Instant deadline = now.plusSeconds(daysAhead * 86400L);
+        return taskRepository.findUpcomingByOwnerRole(ownerRole, now, deadline).stream()
+            .map(this::toResponse)
+            .toList();
+    }
+
+    @Transactional(readOnly = true)
+    public List<TaskResponse> findOverdueByOwnerRole(Role ownerRole) {
+        return taskRepository.findOverdueByOwnerRole(ownerRole, Instant.now()).stream()
+            .map(this::toResponse)
+            .toList();
+    }
+
+    @Transactional(readOnly = true)
     public List<TaskResponse> findAllUpcoming(int daysAhead) {
         Instant now = Instant.now();
         Instant deadline = now.plusSeconds(daysAhead * 86400L);
@@ -134,9 +184,16 @@ public class TaskService {
             .caseId(c.getId())
             .caseNumber(c.getCaseNumber())
             .internName(c.getIntern() != null ? c.getIntern().getName() : null)
+            .code(t.getCode())
             .title(t.getTitle())
             .description(t.getDescription())
+            // §10 #5: any role opening a case must see who is holding it up.
+            .ownerRole(t.getOwnerRole())
             .status(t.getStatus())
+            .blocking(t.isBlocking())
+            .waived(t.isWaived())
+            .waivedReason(t.getWaivedReason())
+            .notes(t.getNotes())
             .dueDate(t.getDueDate())
             .completedAt(t.getCompletedAt())
             .createdAt(t.getCreatedAt())

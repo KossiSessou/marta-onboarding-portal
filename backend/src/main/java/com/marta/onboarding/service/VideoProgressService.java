@@ -14,6 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 @Service
@@ -108,13 +109,45 @@ public class VideoProgressService {
         progressRepository.save(progress);
     }
 
-    /** Check if all required videos are completed for readiness (BR-06). */
+    /**
+     * BR-06: every *required* video recorded complete.
+     *
+     * The previous version compared the required total against the count of ALL completed
+     * videos, so with four required and one optional (exactly what V4 seeds) an intern who
+     * finished the optional one plus any three required ones passed — and in general the
+     * required/optional distinction was not enforced at all.
+     */
     @Transactional(readOnly = true)
     public boolean allRequiredCompleted(UUID caseId) {
-        long requiredCount = videoRepository.findByIsActiveTrueOrderBySortOrderAsc().stream()
+        Set<String> requiredCodes = videoRepository.findByIsActiveTrueOrderBySortOrderAsc().stream()
             .filter(OnboardingVideo::isRequired)
-            .count();
-        long completedCount = progressRepository.countCompletedByCaseId(caseId);
-        return completedCount >= requiredCount;
+            .map(OnboardingVideo::getCode)
+            .collect(java.util.stream.Collectors.toSet());
+
+        if (requiredCodes.isEmpty()) {
+            return true;
+        }
+
+        Set<String> completedCodes = progressRepository.findByCaseEntityId(caseId).stream()
+            .filter(p -> p.getCompletedAt() != null)
+            .map(VideoProgress::getVideoCode)
+            .collect(java.util.stream.Collectors.toSet());
+
+        return completedCodes.containsAll(requiredCodes);
+    }
+
+    /** Which required videos are still outstanding — feeds the readiness blocker list (BR-07). */
+    @Transactional(readOnly = true)
+    public List<String> outstandingRequiredTitles(UUID caseId) {
+        Set<String> completedCodes = progressRepository.findByCaseEntityId(caseId).stream()
+            .filter(p -> p.getCompletedAt() != null)
+            .map(VideoProgress::getVideoCode)
+            .collect(java.util.stream.Collectors.toSet());
+
+        return videoRepository.findByIsActiveTrueOrderBySortOrderAsc().stream()
+            .filter(OnboardingVideo::isRequired)
+            .filter(v -> !completedCodes.contains(v.getCode()))
+            .map(OnboardingVideo::getTitle)
+            .toList();
     }
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { api } from "@/lib/api";
+import { api, AuthResponse, setTokens, setUser, toUser, errorMessage } from "@/lib/api";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 
@@ -25,11 +25,15 @@ export default function ActivatePage() {
     }
     setLoading(true);
     try {
-      await api.post("/api/auth/activate", { token, password, confirmPassword: confirm }, { noAuth: true });
-      setSuccess("Account activated! Redirecting to sign in...");
-      setTimeout(() => router.push("/"), 2000);
-    } catch (err: any) {
-      setError(err.message || "Activation failed");
+      const res = await api.post<AuthResponse>("/api/auth/activate", { token, password, confirmPassword: confirm }, { noAuth: true });
+      if (res.accessToken && res.refreshToken) {
+        setTokens(res.accessToken, res.refreshToken);
+        setUser(toUser(res));
+      }
+      setSuccess("Account activated! Redirecting to your onboarding portal...");
+      setTimeout(() => router.push("/onboarding"), 1500);
+    } catch (err: unknown) {
+      setError(errorMessage(err, "Activation failed"));
     } finally {
       setLoading(false);
     }

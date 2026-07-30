@@ -24,9 +24,12 @@ services:
     ports:
       - "8080:8080"
     environment:
+      SPRING_PROFILES_ACTIVE: dev
       SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/onboarding
       SPRING_DATASOURCE_USERNAME: postgres
       SPRING_DATASOURCE_PASSWORD: postgres
+      # Dev logins are created by DevDataSeeder (dev profile only), not by a migration.
+      APP_DEV_SEED_PASSWORD: ${DEV_SEED_PASSWORD:-dev-only-change-me}
       JWT_SECRET: your-256-bit-secret-key-change-in-production-please
       AZURE_STORAGE_CONNECTION_STRING: ${AZURE_STORAGE_CONNECTION_STRING:-DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://localhost:10000/devstoreaccount1;}
       AZURE_STORAGE_CONTAINER_NAME: onboarding-docs

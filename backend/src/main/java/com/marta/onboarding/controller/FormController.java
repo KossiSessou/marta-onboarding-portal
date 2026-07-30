@@ -46,7 +46,7 @@ public class FormController {
     public ResponseEntity<FormResponse> create(
             @PathVariable UUID caseId,
             @Valid @RequestBody CreateFormRequest request) {
-        authorizer.requireRole(com.marta.onboarding.domain.enums.Role.HR, com.marta.onboarding.domain.enums.Role.ADMIN);
+        authorizer.require(Action.CASE_EDIT, caseId);
         FormResponse response = formService.create(caseId, request);
         return ResponseEntity.created(URI.create("/api/forms/" + response.getId())).body(response);
     }
@@ -64,7 +64,7 @@ public class FormController {
     @DeleteMapping("/{id}")
     @Operation(summary = "Delete a form")
     public ResponseEntity<Void> delete(@PathVariable UUID id) {
-        authorizer.requireRole(com.marta.onboarding.domain.enums.Role.HR, com.marta.onboarding.domain.enums.Role.ADMIN);
+        authorizer.require(Action.CASE_EDIT, authorizer.caseIdOfForm(id));
         formService.delete(id);
         return ResponseEntity.noContent().build();
     }

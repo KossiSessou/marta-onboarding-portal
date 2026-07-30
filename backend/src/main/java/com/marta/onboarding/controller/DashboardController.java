@@ -35,38 +35,8 @@ public class DashboardController {
         return ResponseEntity.ok(dashboardService.getInternDashboard(authorizer.currentUserId()));
     }
 
-    @GetMapping("/intern")
-    @Operation(summary = "Get intern dashboard")
-    public ResponseEntity<InternDashboard> getInternDashboard() {
-        return ResponseEntity.ok(dashboardService.getInternDashboard(authorizer.currentUserId()));
-    }
-
-    @GetMapping("/hr")
-    @Operation(summary = "Get HR dashboard")
-    public ResponseEntity<HrDashboard> getHrDashboard() {
-        authorizer.requireRole(com.marta.onboarding.domain.enums.Role.HR,
-                              com.marta.onboarding.domain.enums.Role.ADMIN);
-        return ResponseEntity.ok(dashboardService.getHrDashboard());
-    }
-
-    @GetMapping("/poc")
-    @Operation(summary = "Get POC dashboard")
-    public ResponseEntity<PocDashboard> getPocDashboard() {
-        authorizer.requireRole(com.marta.onboarding.domain.enums.Role.POC);
-        return ResponseEntity.ok(dashboardService.getPocDashboard(authorizer.currentUserId()));
-    }
-
-    @GetMapping("/service-desk")
-    @Operation(summary = "Get Service Desk dashboard")
-    public ResponseEntity<ServiceDeskDashboard> getServiceDeskDashboard() {
-        authorizer.requireRole(com.marta.onboarding.domain.enums.Role.SERVICE_DESK);
-        return ResponseEntity.ok(dashboardService.getServiceDeskDashboard());
-    }
-
-    @GetMapping("/admin")
-    @Operation(summary = "Get Admin dashboard")
-    public ResponseEntity<AdminDashboard> getAdminDashboard() {
-        authorizer.requireRole(com.marta.onboarding.domain.enums.Role.ADMIN);
-        return ResponseEntity.ok(dashboardService.getAdminDashboard());
-    }
+    // The per-role variants (/intern, /hr, /poc, /service-desk, /admin) are gone. They
+    // duplicated the dispatch above, the frontend never called them (§9.2 requires it to use
+    // GET /api/dashboard), and their role guards were inconsistent with §2's "ADMIN is a
+    // superset of HR" — requireRole(POC) meant ADMIN could not open the POC dashboard at all.
 }

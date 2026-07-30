@@ -38,3 +38,31 @@ body {
 html {
   scroll-behavior: smooth;
 }
+
+/*
+ * §7 accessibility floor: WCAG 2.1 AA, 360 px minimum width.
+ *
+ * A visible focus ring on every interactive element. Several components apply
+ * `focus:outline-none` to inputs and replace it with a ring, but buttons, links and selects had
+ * nothing beyond the browser default — and `outline-none` on a button removes it entirely.
+ */
+:where(a, button, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--color-marta-blue);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* Respect a reduced-motion preference rather than animating regardless. */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
