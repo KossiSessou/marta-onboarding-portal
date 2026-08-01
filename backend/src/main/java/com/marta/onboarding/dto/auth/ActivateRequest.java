@@ -12,7 +12,7 @@ public class ActivateRequest {
     private String token;
 
     @NotBlank(message = "Password is required")
-    @Size(min = 8, max = 100, message = "Password must be between 8 and 100 characters")
+    @Size(min = 12, max = 100, message = "Password must be at least 12 characters")
     private String password;
 
     @NotBlank(message = "Password confirmation is required")

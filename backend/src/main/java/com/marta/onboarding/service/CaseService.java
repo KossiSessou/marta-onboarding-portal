@@ -1,11 +1,17 @@
 package com.marta.onboarding.service;
 
 import com.marta.onboarding.domain.Case;
+import com.marta.onboarding.domain.Document;
+import com.marta.onboarding.domain.SignatureRequest;
 import com.marta.onboarding.domain.OrientationChecklist;
 import com.marta.onboarding.domain.Cohort;
 import com.marta.onboarding.domain.Task;
 import com.marta.onboarding.domain.User;
 import com.marta.onboarding.domain.enums.CaseStatus;
+import com.marta.onboarding.domain.enums.DocumentDirection;
+import com.marta.onboarding.domain.enums.DocumentStatus;
+import com.marta.onboarding.domain.enums.DocumentType;
+import com.marta.onboarding.domain.enums.SignatureType;
 import com.marta.onboarding.domain.enums.Role;
 import com.marta.onboarding.domain.enums.NotificationCategory;
 import com.marta.onboarding.domain.enums.NotificationChannel;
@@ -78,6 +84,16 @@ public class CaseService {
     public Page<CaseResponse> listOpen(Pageable pageable) {
         return caseRepository.findOpenCases(pageable)
             .map(this::toResponse);
+    }
+
+    @Transactional(readOnly = true)
+    public Page<CaseResponse> listAll(Pageable pageable) {
+        return caseRepository.findAllCases(pageable).map(this::toResponse);
+    }
+
+    @Transactional(readOnly = true)
+    public Page<CaseResponse> listByStatus(CaseStatus status, Pageable pageable) {
+        return caseRepository.findCasesByStatus(status, pageable).map(this::toResponse);
     }
 
     @Transactional(readOnly = true)
@@ -190,6 +206,9 @@ public class CaseService {
 
         // BR-04: Create setup steps at case creation (§5.5)
         createSetupTasks(saved);
+
+        // §1 Stage 2: the intern's own work. Without this a new case had nothing in it for them.
+        createInternWork(saved, intern);
 
         notifyStage3(saved, intern);
 
@@ -409,6 +428,62 @@ public class CaseService {
             .allDocumentsApproved(totalDocs > 0 && approvedDocs == totalDocs)
             .allTasksCompleted(totalTasks > 0 && completedTasks == totalTasks)
             .build();
+    }
+
+    /**
+     * §1 Stage 2, step 6: "Document uploads and sign-offs. School documents, work authorization,
+     * and the in-portal forms and acknowledgements."
+     *
+     * Nothing created any of this. Documents were only reachable through
+     * {@code POST /api/cases/{id}/documents}, which has no UI, so every new case had zero documents
+     * and zero acknowledgements — the intern's entire job was empty, the whole upload/review
+     * pipeline was unreachable for a real case, and BR-07's "all required documents approved" was
+     * vacuously true because there were none.
+     *
+     * Deliberately absent: {@code Form} rows. §1 Stage 2 says "in-portal forms" but never says
+     * which, and §0 is explicit — "If neither covers it, ask — do not invent a business rule." The
+     * form set is an open question for MARTA; readiness already counts whatever forms exist, so
+     * seeding them later needs no code change here.
+     */
+    private void createInternWork(Case saved, User intern) {
+        // The five named in §1 Stage 2 and seeded as templates in V2. All inbound: the intern
+        // provides them.
+        record RequiredDoc(DocumentType type, String label) {}
+        List<RequiredDoc> required = List.of(
+            new RequiredDoc(DocumentType.ENROLLMENT_VERIFICATION, "Enrollment verification"),
+            new RequiredDoc(DocumentType.UNIVERSITY_INTERNSHIP_AGREEMENT, "University internship agreement"),
+            new RequiredDoc(DocumentType.UNOFFICIAL_TRANSCRIPT, "Unofficial transcript"),
+            new RequiredDoc(DocumentType.WORK_AUTHORIZATION, "Work authorization"),
+            new RequiredDoc(DocumentType.LEARNING_OBJECTIVES, "Learning objectives")
+        );
+
+        for (RequiredDoc d : required) {
+            documentRepository.save(Document.builder()
+                .caseEntity(saved)
+                .type(d.type())
+                .label(d.label())
+                .direction(DocumentDirection.INBOUND)
+                .required(true)
+                .status(DocumentStatus.PENDING_UPLOAD)
+                .build());
+        }
+
+        // §8: "The acknowledgements the intern signs in Stage 2 are in scope." These four are the
+        // ones the codebase already enumerates, which is the only evidence of intent available —
+        // the separate HR-captured signature ceremony stays deferred.
+        for (SignatureType type : SignatureType.values()) {
+            signatureRequestRepository.save(SignatureRequest.builder()
+                .caseEntity(saved)
+                .signatureType(type)
+                .signerName(intern.getName())
+                .build());
+        }
+
+        auditService.record("CASE_WORK_SEEDED", "Case", saved.getId(), saved.getId(),
+            "Created " + required.size() + " required documents and "
+                + SignatureType.values().length + " acknowledgements",
+            Map.of("documents", String.valueOf(required.size()),
+                   "acknowledgements", String.valueOf(SignatureType.values().length)));
     }
 
     /**

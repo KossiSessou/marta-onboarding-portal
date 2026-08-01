@@ -215,6 +215,55 @@ class BusinessRulesTest {
     }
 
     @Test
+    @DisplayName("§1 Stage 2: creating a case seeds the intern's own work, so their screen is not empty")
+    void stage2WorkIsSeededAtCreation() {
+        stubReadiness();
+        when(userRepository.findById(internId)).thenReturn(Optional.of(internUser));
+        when(caseRepository.existsActiveCaseForIntern(internId)).thenReturn(false);
+        when(caseRepository.save(any(Case.class))).thenAnswer(inv -> {
+            Case c = inv.getArgument(0);
+            if (c.getId() == null) c.setId(UUID.randomUUID());
+            return c;
+        });
+
+        caseService.create(requestFor(LocalDate.now().plusMonths(2)));
+
+        // Nothing created documents before, so the upload/review pipeline was unreachable for a
+        // real case and BR-07's "all required documents approved" was vacuously true.
+        var docs = org.mockito.ArgumentCaptor.forClass(com.marta.onboarding.domain.Document.class);
+        verify(documentRepository, times(5)).save(docs.capture());
+        assertThat(docs.getAllValues())
+            .extracting(com.marta.onboarding.domain.Document::getType)
+            .containsExactlyInAnyOrder(
+                com.marta.onboarding.domain.enums.DocumentType.ENROLLMENT_VERIFICATION,
+                com.marta.onboarding.domain.enums.DocumentType.UNIVERSITY_INTERNSHIP_AGREEMENT,
+                com.marta.onboarding.domain.enums.DocumentType.UNOFFICIAL_TRANSCRIPT,
+                com.marta.onboarding.domain.enums.DocumentType.WORK_AUTHORIZATION,
+                com.marta.onboarding.domain.enums.DocumentType.LEARNING_OBJECTIVES);
+
+        // All inbound and required — the intern provides them, and they gate readiness.
+        assertThat(docs.getAllValues()).allSatisfy(d -> {
+            assertThat(d.isRequired()).isTrue();
+            assertThat(d.getDirection())
+                .isEqualTo(com.marta.onboarding.domain.enums.DocumentDirection.INBOUND);
+            assertThat(d.getStatus())
+                .isEqualTo(com.marta.onboarding.domain.enums.DocumentStatus.PENDING_UPLOAD);
+        });
+
+        // §8 keeps the Stage 2 acknowledgements in scope; one per SignatureType.
+        var sigs = org.mockito.ArgumentCaptor.forClass(com.marta.onboarding.domain.SignatureRequest.class);
+        verify(signatureRequestRepository,
+            times(com.marta.onboarding.domain.enums.SignatureType.values().length)).save(sigs.capture());
+        assertThat(sigs.getAllValues())
+            .extracting(com.marta.onboarding.domain.SignatureRequest::getSignatureType)
+            .containsExactlyInAnyOrder(com.marta.onboarding.domain.enums.SignatureType.values());
+        assertThat(sigs.getAllValues()).allSatisfy(sg -> {
+            assertThat(sg.isSigned()).isFalse();
+            assertThat(sg.getSignerName()).isEqualTo("Alice Johnson");
+        });
+    }
+
+    @Test
     @DisplayName("BR-03: deadlines derive from the internship start date, offset and weekend-rolled")
     void br03_deadlinesDeriveFromInternshipStartDate() {
         // Far enough out that the today+2 clamp does not apply.

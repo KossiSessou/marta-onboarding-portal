@@ -2,6 +2,7 @@ package com.marta.onboarding.controller;
 
 import com.marta.onboarding.domain.enums.Role;
 import com.marta.onboarding.dto.auth.CreateUserRequest;
+import com.marta.onboarding.dto.auth.InviteInternRequest;
 import com.marta.onboarding.dto.auth.UserResponse;
 import com.marta.onboarding.policy.Action;
 import com.marta.onboarding.policy.Authorizer;
@@ -56,17 +57,30 @@ public class UserController {
 
     /**
      * §1 Stage 1, step 4: "The portal creates the intern's user account in INVITED status and
-     * emails an activation link." Role is forced to INTERN here, so holding INTERN_INVITE can
-     * never be escalated into creating staff or ADMIN accounts.
+     * emails an activation link."
+     *
+     * Takes {@link InviteInternRequest}, which has no role and no password field, so holding
+     * INTERN_INVITE cannot be turned into creating staff or ADMIN accounts.
+     *
+     * This previously accepted CreateUserRequest and set the role in the method body — but
+     * {@code @Valid} runs during argument resolution, so every invite was rejected with "Role is
+     * required" before that line ever executed.
      */
     @PostMapping("/interns")
     @Operation(summary = "Invite an intern: create the account and email an activation code")
-    public ResponseEntity<UserResponse> inviteIntern(@Valid @RequestBody CreateUserRequest request) {
+    public ResponseEntity<UserResponse> inviteIntern(@Valid @RequestBody InviteInternRequest request) {
         authorizer.require(Action.INTERN_INVITE);
-        request.setRole(Role.INTERN);
-        // No initial password: INVITED accounts set their own via the activation code.
-        request.setPassword(null);
-        return ResponseEntity.status(HttpStatus.CREATED).body(userService.createUser(request));
+
+        CreateUserRequest create = CreateUserRequest.builder()
+            .email(request.getEmail())
+            .name(request.getName())
+            .martaId(request.getMartaId())
+            .role(Role.INTERN)
+            // No initial password: INVITED accounts set their own via the activation code.
+            .password(null)
+            .build();
+
+        return ResponseEntity.status(HttpStatus.CREATED).body(userService.createUser(create));
     }
 
     @PostMapping
@@ -77,6 +91,16 @@ public class UserController {
         authorizer.require(Action.USER_MANAGE);
         UserResponse response = userService.createUser(request);
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
+    }
+
+    @PatchMapping("/{id}")
+    @Operation(summary = "Update a user's name, role, or enabled state")
+    public ResponseEntity<UserResponse> updateUser(
+            @PathVariable UUID id,
+            @Valid @RequestBody com.marta.onboarding.dto.auth.UpdateUserRequest request) {
+        authorizer.require(Action.USER_MANAGE);
+        // Acting user passed in so the service can refuse self-demotion and self-disable.
+        return ResponseEntity.ok(userService.updateUser(id, request, authorizer.currentUserId()));
     }
 
     @PostMapping("/{id}/send-activation")

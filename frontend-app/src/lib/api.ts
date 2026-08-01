@@ -5,6 +5,45 @@ interface RequestOptions extends RequestInit {
   _retry?: boolean;
 }
 
+/**
+ * A failed request, with everything the server told us.
+ *
+ * Errors used to be flattened to `new Error(body.message)`, discarding the status, the machine
+ * readable `code`, the per-field `fieldErrors`, and the `requestId`. That is why a validation
+ * failure could only ever render as "Some fields need attention." with no way to say *which* field —
+ * the information arrived and was thrown away one layer below the form.
+ */
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code?: string;
+  /** Field name → message, from the server's bean validation. */
+  readonly fieldErrors?: Record<string, string>;
+  readonly requestId?: string;
+
+  constructor(status: number, body: Record<string, unknown>) {
+    super(
+      typeof body.message === "string" && body.message
+        ? body.message
+        : `Request failed (${status})`
+    );
+    this.name = "ApiError";
+    this.status = status;
+    this.code = typeof body.code === "string" ? body.code : undefined;
+    this.fieldErrors = (body.fieldErrors as Record<string, string>) ?? undefined;
+    this.requestId = typeof body.requestId === "string" ? body.requestId : undefined;
+  }
+}
+
+async function toApiError(response: Response): Promise<ApiError> {
+  const body = await response.json().catch(() => ({}));
+  return new ApiError(response.status, body as Record<string, unknown>);
+}
+
+/** Per-field messages if this was a validation failure, otherwise nothing. */
+export function fieldErrorsOf(e: unknown): Record<string, string> {
+  return e instanceof ApiError && e.fieldErrors ? e.fieldErrors : {};
+}
+
 class ApiClient {
   private baseUrl: string;
   private refreshPromise: Promise<string> | null = null;
@@ -65,16 +104,14 @@ class ApiClient {
         throw new Error("Session expired");
       }
       if (!retryResponse.ok) {
-        const error = await retryResponse.json().catch(() => ({ message: "Request failed" }));
-        throw new Error(error.message || `HTTP ${retryResponse.status}`);
+        throw await toApiError(retryResponse);
       }
       if (retryResponse.status === 204) return undefined as T;
       return retryResponse.json();
     }
 
     if (!response.ok) {
-      const error = await response.json().catch(() => ({ message: "Request failed" }));
-      throw new Error(error.message || `HTTP ${response.status}`);
+      throw await toApiError(response);
     }
 
     if (response.status === 204) return undefined as T;
@@ -175,8 +212,7 @@ class ApiClient {
 
     const response = await fetch(`${this.baseUrl}${endpoint}`, { method: "POST", headers, body });
     if (!response.ok) {
-      const error = await response.json().catch(() => ({ message: "Upload failed" }));
-      throw new Error(error.message || `HTTP ${response.status}`);
+      throw await toApiError(response);
     }
     return response.json();
   }
@@ -194,8 +230,7 @@ class ApiClient {
 
     const response = await fetch(`${this.baseUrl}${endpoint}`, { headers });
     if (!response.ok) {
-      const error = await response.json().catch(() => ({ message: "Download failed" }));
-      throw new Error(error.message || `HTTP ${response.status}`);
+      throw await toApiError(response);
     }
 
     const blob = await response.blob();
@@ -274,6 +309,8 @@ export function getUser(): User | null {
 }
 
 // Types
+export type UserStatus = "INVITED" | "ACTIVE" | "DISABLED";
+
 export interface User {
   id: string;
   email: string;
@@ -281,6 +318,8 @@ export interface User {
   martaId?: string;
   role: string;
   active: boolean;
+  /** §7.1 lifecycle. Prefer this over `active`, which it supersedes. */
+  userStatus?: UserStatus;
   capabilities?: string[];
 }
 
@@ -626,6 +665,38 @@ export interface CreateCaseRequest {
   pocUserId?: string;
   /** BR-01: a case exists only after HR records offer acceptance. */
   offerAcceptedAt: string;
+}
+
+export type NotificationStatus = "PENDING" | "SENT" | "FAILED" | "SUPPRESSED";
+
+/** §4 Admin delivery log. Only possible since notifications gained a status column. */
+export interface DeliveryLogResponse {
+  id: string;
+  recipientEmail: string;
+  recipientName?: string;
+  category: string;
+  channel: string;
+  status: NotificationStatus;
+  title: string;
+  attemptCount: number;
+  createdAt: string;
+  sentAt?: string;
+  nextAttemptAt?: string;
+  lastError?: string;
+}
+
+/** BR-11: one append-only row per state change. */
+export interface AuditLogResponse {
+  id: string;
+  occurredAt: string;
+  actorEmail?: string;
+  actorRole?: string;
+  action: string;
+  entityType: string;
+  entityId?: string;
+  caseId?: string;
+  summary: string;
+  details?: Record<string, unknown>;
 }
 
 export interface PageResponse<T> {

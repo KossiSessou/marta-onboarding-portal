@@ -6,10 +6,18 @@ import { api, CaseResponse, TaskResponse, DocumentResponse, SignatureResponse, e
 import { caseStatusMeta, formatLocalDate, formatInstant, ownerLabel } from "@/lib/format";
 import { useAuth } from "@/lib/auth-context";
 import DocumentRow from "@/components/DocumentRow";
+import SignatureRow from "@/components/SignatureRow";
+import AuditTrail from "@/components/AuditTrail";
 import BlockerList from "@/components/BlockerList";
 import Link from "next/link";
 
-const TABS = ["Overview", "Tasks", "Documents", "Forms", "Signatures", "Orientation"] as const;
+/*
+ * Forms and Orientation are gone rather than left as placeholders. A tab that renders "coming soon"
+ * is worse than a missing one: it advertises a feature and then disappoints. Forms have no seeded
+ * data (an open question for MARTA — see docs/role-ux.md §12); the day-of console lives at
+ * /orientation.
+ */
+const TABS = ["Overview", "Tasks", "Documents", "Acknowledgements", "History"] as const;
 
 export default function CaseDetailPage() {
   const { can } = useAuth();
@@ -21,19 +29,36 @@ export default function CaseDetailPage() {
   const [activeTab, setActiveTab] = useState<string>("Overview");
   const [actionError, setActionError] = useState("");
   const [completing, setCompleting] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState("");
 
   useEffect(() => {
     if (!id) return;
-    Promise.all([
-      api.get<CaseResponse>(`/api/cases/${id}`),
-      api.get<TaskResponse[]>(`/api/cases/${id}/tasks`),
-      api.get<DocumentResponse[]>(`/api/cases/${id}/documents`),
-      api.get<SignatureResponse[]>(`/api/cases/${id}/signatures`),
-    ])
-      .then(([c, t, d, s]) => { setCaseData(c); setTasks(t); setDocuments(d); setSignatures(s); })
-      .catch(console.error)
-      .finally(() => setLoading(false));
+    let cancelled = false;
+    (async () => {
+      try {
+        // The case itself is the only load-bearing fetch. Sections degrade independently —
+        // previously one 403 on any of the four rendered "Case not found" for the whole page.
+        const c = await api.get<CaseResponse>(`/api/cases/${id}`);
+        if (cancelled) return;
+        setCaseData(c);
+
+        const [t, d, sg] = await Promise.all([
+          api.get<TaskResponse[]>(`/api/cases/${id}/tasks`).catch(() => []),
+          api.get<DocumentResponse[]>(`/api/cases/${id}/documents`).catch(() => []),
+          api.get<SignatureResponse[]>(`/api/cases/${id}/signatures`).catch(() => []),
+        ]);
+        if (cancelled) return;
+        setTasks(t);
+        setDocuments(d);
+        setSignatures(sg);
+      } catch (e) {
+        if (!cancelled) setLoadError(errorMessage(e, "Could not load this case"));
+      } finally {
+        if (!cancelled) setLoaded(true);
+      }
+    })();
+    return () => { cancelled = true; };
   }, [id]);
 
   async function completeCase() {
@@ -50,8 +75,17 @@ export default function CaseDetailPage() {
     }
   }
 
-  if (loading) return <div className="p-6 sm:p-10 text-marta-slate-500">Loading case...</div>;
-  if (!caseData) return <div className="p-6 sm:p-10 text-marta-slate-500">Case not found</div>;
+  if (!loaded) return <div className="p-6 sm:p-10 text-marta-slate-500">Loading case…</div>;
+
+  if (!caseData) {
+    return (
+      <div className="p-6 sm:p-10">
+        <div className="bg-red-50 border border-red-200 text-marta-red text-sm p-4 rounded-xl">
+          {loadError || "Case not found"}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div>
@@ -210,29 +244,36 @@ export default function CaseDetailPage() {
           </>
         )}
 
-        {activeTab === "Signatures" && (
-          <div className="bg-white border border-marta-slate-200 rounded-2xl overflow-hidden">
-            {signatures.map((s, i) => (
-              <div key={s.id} className={`flex items-center gap-4 px-6 py-4 ${i < signatures.length - 1 ? "border-b border-marta-slate-100" : ""}`}>
-                <div className={`w-5 h-5 rounded-full flex items-center justify-center text-xs ${
-                  s.signed ? "bg-marta-green text-white" : "border-2 border-marta-slate-300"
-                }`}>{s.signed ? "✓" : ""}</div>
-                <div className="flex-1 text-sm font-semibold">{s.signatureType.replace(/_/g, " ")}</div>
-                {s.signed && <span className="text-xs text-marta-slate-500">Signed by {s.typedName}</span>}
-                <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-md ${
-                  s.signed ? "bg-green-50 text-marta-green" : "bg-slate-50 text-marta-slate-500"
-                }`}>{s.signed ? "Signed" : "Pending"}</span>
-              </div>
-            ))}
-            {signatures.length === 0 && <div className="px-6 py-10 text-center text-sm text-marta-slate-400">No signature requests</div>}
+        {activeTab === "History" && can("AUDIT_VIEW") && <AuditTrail caseId={String(id)} />}
+        {activeTab === "History" && !can("AUDIT_VIEW") && (
+          <div className="bg-white border border-marta-slate-200 rounded-2xl px-6 py-10 text-center text-sm text-marta-slate-400">
+            You do not have access to the audit trail.
           </div>
         )}
 
-        {(activeTab === "Forms" || activeTab === "Orientation") && (
-          <div className="bg-white border border-marta-slate-200 rounded-2xl p-10 text-center text-sm text-marta-slate-400">
-            {activeTab} content coming soon
+        {activeTab === "Acknowledgements" && (
+          <div className="bg-white border border-marta-slate-200 rounded-2xl overflow-hidden">
+            {signatures.map((sg) => (
+              <SignatureRow
+                key={sg.id}
+                signature={sg}
+                /* HR sees the record; only the intern signs (§3: SIGNATURE_SIGN_AS_INTERN is O). */
+                canSign={false}
+                onChanged={(updated) =>
+                  setSignatures((prev) => prev.map((x) => (x.id === updated.id ? updated : x)))
+                }
+                onError={setActionError}
+              />
+            ))}
+            {signatures.length === 0 && (
+              <div className="px-6 py-10 text-center text-sm text-marta-slate-400">
+                No acknowledgements on this case.
+              </div>
+            )}
           </div>
         )}
+
+
       </div>
     </div>
   );

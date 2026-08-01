@@ -82,6 +82,11 @@ app:
   api-docs-public: ${API_DOCS_PUBLIC:false}
   # Upload ceiling enforced in DocumentService, alongside the servlet multipart limit.
   max-upload-bytes: ${MAX_UPLOAD_BYTES:10485760}
+  # First-run bootstrap. With no ADMIN, nobody can sign in and nobody can create one — creating a
+  # user requires USER_MANAGE, which requires being an ADMIN. Set this on a fresh deployment; the
+  # named address receives an activation code and chooses its own password. Ignored under `dev`.
+  bootstrap-admin-email: ${BOOTSTRAP_ADMIN_EMAIL:}
+  bootstrap-admin-name: ${BOOTSTRAP_ADMIN_NAME:MARTA Administrator}
 
 # --- JWT ---
 jwt:

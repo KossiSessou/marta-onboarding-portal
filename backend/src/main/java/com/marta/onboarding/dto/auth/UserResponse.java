@@ -16,4 +16,6 @@ public class UserResponse {
     private String martaId;
     private Role role;
     private boolean active;
+    /** §7.1 lifecycle: INVITED / ACTIVE / DISABLED. Prefer this over `active`. */
+    private com.marta.onboarding.domain.enums.UserStatus userStatus;
 }

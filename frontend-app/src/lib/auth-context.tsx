@@ -5,7 +5,8 @@ import { api, AuthResponse, User, setTokens, clearTokens, toUser } from "@/lib/a
 
 interface AuthContextType {
   user: User | null;
-  login: (email: string, password: string) => Promise<void>;
+  /** Resolves with the signed-in user so callers can route by role. */
+  login: (email: string, password: string) => Promise<User>;
   logout: () => void;
   can: (capability: string) => boolean;
   loading: boolean;
@@ -49,6 +50,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const u = toUser(res);
     setUserState(u);
     localStorage.setItem("user", JSON.stringify(u));
+    return u;
   };
 
   const logout = useCallback(() => {

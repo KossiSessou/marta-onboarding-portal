@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { api, CaseResponse, CreateCaseRequest, User, errorMessage } from "@/lib/api";
+import { api, CaseResponse, CreateCaseRequest, User, errorMessage, fieldErrorsOf } from "@/lib/api";
+import FieldError, { errorBanner } from "@/components/FieldError";
 
 /**
  * §1 Stage 1, step 3: "HR receives the signed offer and records the acceptance in the portal.
@@ -14,6 +15,9 @@ import { api, CaseResponse, CreateCaseRequest, User, errorMessage } from "@/lib/
  * No priority field and no due date: §1–§6 never mention priority, and BR-03 derives every
  * deadline from internshipStartDate rather than having anyone type one.
  */
+/** Fields this form renders an input and a FieldError for. */
+const RENDERED_FIELDS = ["internId", "name", "email", "internshipStartDate", "offerAcceptedAt"];
+
 export default function NewCaseDialog({
   onClose,
   onCreated,
@@ -39,6 +43,8 @@ export default function NewCaseDialog({
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
+  // Field name → message, straight from the server's bean validation.
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
   useEffect(() => {
     Promise.all([
@@ -62,6 +68,7 @@ export default function NewCaseDialog({
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError("");
+    setFieldErrors({});
     setSubmitting(true);
 
     try {
@@ -93,7 +100,10 @@ export default function NewCaseDialog({
     } catch (err: unknown) {
       // Surfaced, not console.error'd: BR-02 rejects a second active case for the same intern
       // and HR needs to see why.
-      setError(errorMessage(err, "Could not record this acceptance"));
+      const fields = fieldErrorsOf(err);
+      setFieldErrors(fields);
+      // Never claim a highlight the form cannot show — see errorBanner.
+      setError(errorBanner(fields, RENDERED_FIELDS, errorMessage(err, "Could not record this acceptance")));
     } finally {
       setSubmitting(false);
     }
@@ -103,8 +113,19 @@ export default function NewCaseDialog({
     return interns.find((i) => i.id === id)?.name ?? "intern";
   }
 
-  const field = "w-full px-3 py-2 border border-marta-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-marta-blue/30 focus:border-marta-blue";
   const label = "block text-xs font-semibold text-marta-slate-600 mb-1";
+
+  /** Invalid fields get a red border as well as the message — never colour alone (§7). */
+  function fieldClass(name?: string) {
+    const invalid = name ? Boolean(fieldErrors[name]) : false;
+    return `w-full px-3 py-2 border rounded-lg text-sm focus:outline-none focus:ring-2 ${
+      invalid
+        ? "border-marta-red focus:ring-marta-red/30"
+        : "border-marta-slate-200 focus:ring-marta-blue/30 focus:border-marta-blue"
+    }`;
+  }
+  const field = fieldClass();
+
 
   return (
     <div
@@ -163,7 +184,9 @@ export default function NewCaseDialog({
             </div>
 
             {mode === "existing" ? (
-              <select value={internId} onChange={(e) => setInternId(e.target.value)} className={field}>
+              <>
+              <select value={internId} onChange={(e) => setInternId(e.target.value)}
+                aria-invalid={Boolean(fieldErrors.internId)} className={fieldClass("internId")}>
                 <option value="">
                   {loadingPeople ? "Loading interns…" : "Select an intern"}
                 </option>
@@ -173,16 +196,26 @@ export default function NewCaseDialog({
                   </option>
                 ))}
               </select>
+              <FieldError message={fieldErrors.internId} />
+              </>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <input
-                  type="text" value={inviteName} onChange={(e) => setInviteName(e.target.value)}
-                  placeholder="Full name" className={field}
-                />
-                <input
-                  type="email" value={inviteEmail} onChange={(e) => setInviteEmail(e.target.value)}
-                  placeholder="personal@email.com" className={field}
-                />
+                <div>
+                  <input
+                    type="text" value={inviteName} onChange={(e) => setInviteName(e.target.value)}
+                    aria-label="Intern full name" aria-invalid={Boolean(fieldErrors.name)}
+                    placeholder="Full name" className={fieldClass("name")}
+                  />
+                  <FieldError message={fieldErrors.name} />
+                </div>
+                <div>
+                  <input
+                    type="email" value={inviteEmail} onChange={(e) => setInviteEmail(e.target.value)}
+                    aria-label="Intern email" aria-invalid={Boolean(fieldErrors.email)}
+                    placeholder="personal@email.com" className={fieldClass("email")}
+                  />
+                  <FieldError message={fieldErrors.email} />
+                </div>
                 <p className="text-[11px] text-marta-slate-400 sm:col-span-2">
                   They receive one activation email to set a password.
                 </p>
@@ -201,7 +234,11 @@ export default function NewCaseDialog({
             </div>
             <div>
               <label htmlFor="nc-start" className={label}>Internship start *</label>
-              <input id="nc-start" type="date" required value={startDate} onChange={(e) => setStartDate(e.target.value)} className={field} />
+              <input id="nc-start" type="date" required value={startDate}
+                onChange={(e) => setStartDate(e.target.value)}
+                aria-invalid={Boolean(fieldErrors.internshipStartDate)}
+                className={fieldClass("internshipStartDate")} />
+              <FieldError message={fieldErrors.internshipStartDate} />
             </div>
             <div>
               <label htmlFor="nc-end" className={label}>Internship end</label>
@@ -218,7 +255,11 @@ export default function NewCaseDialog({
             </div>
             <div>
               <label htmlFor="nc-accepted" className={label}>Offer accepted on *</label>
-              <input id="nc-accepted" type="date" required value={acceptedOn} onChange={(e) => setAcceptedOn(e.target.value)} className={field} />
+              <input id="nc-accepted" type="date" required value={acceptedOn}
+                onChange={(e) => setAcceptedOn(e.target.value)}
+                aria-invalid={Boolean(fieldErrors.offerAcceptedAt)}
+                className={fieldClass("offerAcceptedAt")} />
+              <FieldError message={fieldErrors.offerAcceptedAt} />
             </div>
           </div>
 

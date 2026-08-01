@@ -6,6 +6,11 @@ on:
   pull_request:
   workflow_dispatch:
 
+env:
+  RESOURCE_GROUP: marta-onboarding-rg
+  CONTAINER_ENV: marta-onboarding-env
+  REGISTRY: martaonboardingacr.azurecr.io
+
 jobs:
   test:
     name: Build and test
@@ -39,7 +44,7 @@ jobs:
         working-directory: ./frontend-app
         run: npx tsc --noEmit
 
-      # Now a hard gate: the 17-error backlog is cleared. Most were `any` casts in
+      # A hard gate: the 17-error backlog is cleared. Most were `any` casts in
       # dashboard/page.tsx, which went away when the dashboard DTOs became a discriminated union.
       - name: Frontend — lint
         working-directory: ./frontend-app
@@ -54,6 +59,9 @@ jobs:
     needs: test
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
+    # Attach protection rules to this environment in repo settings to require a reviewer.
+    # Without one, every merge to main reaches testers immediately — including mid-session.
+    environment: production
     steps:
       - uses: actions/checkout@v4
 
@@ -74,27 +82,85 @@ jobs:
         with:
           context: ./backend
           push: true
-          tags: martaonboardingacr.azurecr.io/backend:${{ github.sha }},martaonboardingacr.azurecr.io/backend:latest
+          tags: ${{ env.REGISTRY }}/backend:${{ github.sha }},${{ env.REGISTRY }}/backend:latest
 
+      # NEXT_PUBLIC_API_URL is baked into routes-manifest.json during `next build` (see
+      # frontend-app/Dockerfile). Setting it at runtime has no effect — the app would silently
+      # proxy every API call to localhost inside its own container.
       - name: Build and push frontend
         uses: docker/build-push-action@v6
         with:
           context: ./frontend-app
           push: true
-          tags: martaonboardingacr.azurecr.io/frontend:${{ github.sha }},martaonboardingacr.azurecr.io/frontend:latest
+          tags: ${{ env.REGISTRY }}/frontend:${{ github.sha }},${{ env.REGISTRY }}/frontend:latest
+          build-args: |
+            NEXT_PUBLIC_API_URL=${{ vars.NEXT_PUBLIC_API_URL }}
 
       - name: Deploy backend to Container Apps
         uses: azure/container-apps-deploy-action@v1
         with:
-          imageToDeploy: martaonboardingacr.azurecr.io/backend:${{ github.sha }}
-          resourceGroup: marta-onboarding-rg
+          imageToDeploy: ${{ env.REGISTRY }}/backend:${{ github.sha }}
+          resourceGroup: ${{ env.RESOURCE_GROUP }}
           containerAppName: backend
-          containerAppEnvironment: marta-onboarding-env
+          containerAppEnvironment: ${{ env.CONTAINER_ENV }}
+
+      # Configuration is applied here rather than clicked into the portal, so it is reviewable and
+      # reproducible. Without it the backend cannot start: AZURE_STORAGE_CONNECTION_STRING has no
+      # default, activation emails would link to localhost, and no user account would exist.
+      - name: Configure backend environment
+        uses: azure/cli@v2
+        with:
+          azcliversion: latest
+          inlineScript: |
+            az containerapp update \
+              --name backend \
+              --resource-group "${{ env.RESOURCE_GROUP }}" \
+              --set-env-vars \
+                SPRING_PROFILES_ACTIVE=prod \
+                SPRING_DATASOURCE_URL="${{ secrets.SPRING_DATASOURCE_URL }}" \
+                DB_USERNAME="${{ secrets.DB_USERNAME }}" \
+                DB_PASSWORD="${{ secrets.DB_PASSWORD }}" \
+                JWT_SECRET="${{ secrets.JWT_SECRET }}" \
+                FRONTEND_BASE_URL="${{ vars.FRONTEND_BASE_URL }}" \
+                CORS_ALLOWED_ORIGINS="${{ vars.FRONTEND_BASE_URL }}" \
+                BOOTSTRAP_ADMIN_EMAIL="${{ vars.BOOTSTRAP_ADMIN_EMAIL }}" \
+                AZURE_STORAGE_CONNECTION_STRING="${{ secrets.AZURE_STORAGE_CONNECTION_STRING }}" \
+                AZURE_STORAGE_CONTAINER_NAME=onboarding-docs \
+                MAIL_HOST="${{ secrets.MAIL_HOST }}" \
+                MAIL_PORT="${{ secrets.MAIL_PORT }}" \
+                MAIL_USERNAME="${{ secrets.MAIL_USERNAME }}" \
+                MAIL_PASSWORD="${{ secrets.MAIL_PASSWORD }}"
 
       - name: Deploy frontend to Container Apps
         uses: azure/container-apps-deploy-action@v1
         with:
-          imageToDeploy: martaonboardingacr.azurecr.io/frontend:${{ github.sha }}
-          resourceGroup: marta-onboarding-rg
+          imageToDeploy: ${{ env.REGISTRY }}/frontend:${{ github.sha }}
+          resourceGroup: ${{ env.RESOURCE_GROUP }}
           containerAppName: frontend
-          containerAppEnvironment: marta-onboarding-env
+          containerAppEnvironment: ${{ env.CONTAINER_ENV }}
+
+      # A deploy that starts but does not work looks identical to a good one until someone reports
+      # it. Fail here instead, while the cause is still on screen.
+      - name: Smoke check
+        run: |
+          set -euo pipefail
+          FRONTEND="${{ vars.FRONTEND_BASE_URL }}"
+
+          echo "Waiting for a healthy revision at $FRONTEND ..."
+          for attempt in $(seq 1 30); do
+            # /api/health is proxied by the frontend, so a 200 proves BOTH containers are up and
+            # that NEXT_PUBLIC_API_URL was baked in correctly — the failure that is otherwise
+            # invisible until a tester tries to sign in.
+            code=$(curl -s -o /dev/null -w '%{http_code}' "$FRONTEND/api/health" || echo 000)
+            if [ "$code" = "200" ]; then
+              echo "Healthy after ${attempt} attempt(s)."
+              exit 0
+            fi
+            echo "  attempt ${attempt}: HTTP ${code}"
+            sleep 10
+          done
+
+          echo "::error::No healthy response from $FRONTEND/api/health after 5 minutes."
+          echo "Check: backend env vars applied, AZURE_STORAGE_CONNECTION_STRING set, and that"
+          echo "NEXT_PUBLIC_API_URL was passed as a build arg to the frontend image."
+          exit 1

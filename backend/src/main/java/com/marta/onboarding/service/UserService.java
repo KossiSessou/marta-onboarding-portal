@@ -4,6 +4,7 @@ import com.marta.onboarding.domain.User;
 import com.marta.onboarding.domain.enums.Role;
 import com.marta.onboarding.domain.enums.UserStatus;
 import com.marta.onboarding.dto.auth.CreateUserRequest;
+import com.marta.onboarding.dto.auth.UpdateUserRequest;
 import com.marta.onboarding.dto.auth.UserResponse;
 import com.marta.onboarding.exception.BusinessRuleException;
 import com.marta.onboarding.exception.ResourceNotFoundException;
@@ -94,6 +95,70 @@ public class UserService {
         emailService.sendActivationEmail(user.getEmail(), user.getName(), code);
     }
 
+    /**
+     * Update an account's name, role, or enabled state.
+     *
+     * Guards the two ways an admin could lock everyone out or lose the last administrator:
+     * self-demotion and disabling yourself.
+     */
+    @Transactional
+    public UserResponse updateUser(UUID id, UpdateUserRequest request, UUID actingUserId) {
+        User user = userRepository.findById(id)
+            .orElseThrow(() -> new ResourceNotFoundException("User", "id", id));
+
+        boolean isSelf = user.getId().equals(actingUserId);
+
+        if (request.getName() != null && !request.getName().isBlank()) {
+            user.setName(request.getName().trim());
+        }
+
+        if (request.getRole() != null && request.getRole() != user.getRole()) {
+            if (isSelf) {
+                throw new BusinessRuleException("You cannot change your own role.");
+            }
+            if (user.getRole() == Role.ADMIN && countOtherAdmins(user.getId()) == 0) {
+                throw new BusinessRuleException(
+                    "This is the last administrator. Promote someone else before changing this role.");
+            }
+            user.setRole(request.getRole());
+        }
+
+        if (request.getUserStatus() != null && request.getUserStatus() != user.getUserStatus()) {
+            if (request.getUserStatus() == UserStatus.INVITED) {
+                throw new BusinessRuleException(
+                    "Use resend activation to put an account back into the invited state.");
+            }
+            if (isSelf && request.getUserStatus() == UserStatus.DISABLED) {
+                throw new BusinessRuleException("You cannot disable your own account.");
+            }
+            if (request.getUserStatus() == UserStatus.DISABLED
+                    && user.getRole() == Role.ADMIN && countOtherAdmins(user.getId()) == 0) {
+                throw new BusinessRuleException("This is the last administrator and cannot be disabled.");
+            }
+
+            user.setUserStatus(request.getUserStatus());
+            // Keep the legacy boolean consistent until it is dropped.
+            user.setActive(request.getUserStatus() == UserStatus.ACTIVE);
+
+            // A disabled account must not keep a live credential.
+            if (request.getUserStatus() == UserStatus.DISABLED) {
+                user.setResetToken(null);
+                user.setResetExpiresAt(null);
+                user.setActivationCode(null);
+                user.setActivationExpiresAt(null);
+            }
+        }
+
+        return toResponse(userRepository.save(user));
+    }
+
+    private long countOtherAdmins(UUID excludingId) {
+        return userRepository.findByRole(Role.ADMIN).stream()
+            .filter(u -> !u.getId().equals(excludingId))
+            .filter(u -> u.getUserStatus() == UserStatus.ACTIVE)
+            .count();
+    }
+
     private UserResponse toResponse(User u) {
         return UserResponse.builder()
             .id(u.getId())
@@ -102,6 +167,7 @@ public class UserService {
             .martaId(u.getMartaId())
             .role(u.getRole())
             .active(u.isActive())
+            .userStatus(u.getUserStatus())
             .build();
     }
 }

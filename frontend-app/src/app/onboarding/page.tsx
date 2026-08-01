@@ -6,6 +6,7 @@ import {
   CaseResponse,
   TaskResponse,
   DocumentResponse,
+  SignatureResponse,
   OnboardingVideoResponse,
   OnboardingDateOptionResponse,
   OnboardingDateSelectionResponse,
@@ -14,6 +15,7 @@ import {
 import { formatInstant, formatLocalDate, ownerLabel } from "@/lib/format";
 import DocumentRow from "@/components/DocumentRow";
 import BlockerList from "@/components/BlockerList";
+import SignatureRow from "@/components/SignatureRow";
 
 const PHASES = ["Documents", "Tech Prep", "Orientation", "Complete"];
 
@@ -39,6 +41,7 @@ export default function OnboardingPage() {
   const [caseData, setCaseData] = useState<CaseResponse | null>(null);
   const [tasks, setTasks] = useState<TaskResponse[]>([]);
   const [documents, setDocuments] = useState<DocumentResponse[]>([]);
+  const [signatures, setSignatures] = useState<SignatureResponse[]>([]);
   const [videos, setVideos] = useState<OnboardingVideoResponse[]>([]);
   const [dateOptions, setDateOptions] = useState<OnboardingDateOptionResponse[]>([]);
   const [mySelection, setMySelection] = useState<OnboardingDateSelectionResponse | null>(null);
@@ -53,15 +56,18 @@ export default function OnboardingPage() {
         if (casesRes.content.length > 0) {
           const c = casesRes.content[0];
           setCaseData(c);
-          const [tasksRes, docsRes, videosRes, optionsRes, selectionRes] = await Promise.all([
-            api.get<TaskResponse[]>(`/api/cases/${c.id}/tasks`),
-            api.get<DocumentResponse[]>(`/api/cases/${c.id}/documents`),
-            api.get<OnboardingVideoResponse[]>(`/api/videos/cases/${c.id}`),
-            api.get<OnboardingDateOptionResponse[]>("/api/onboarding-dates/options"),
+          // Each section degrades on its own — one failing fetch must not blank the page (P6).
+          const [tasksRes, docsRes, sigsRes, videosRes, optionsRes, selectionRes] = await Promise.all([
+            api.get<TaskResponse[]>(`/api/cases/${c.id}/tasks`).catch(() => []),
+            api.get<DocumentResponse[]>(`/api/cases/${c.id}/documents`).catch(() => []),
+            api.get<SignatureResponse[]>(`/api/cases/${c.id}/signatures`).catch(() => []),
+            api.get<OnboardingVideoResponse[]>(`/api/videos/cases/${c.id}`).catch(() => []),
+            api.get<OnboardingDateOptionResponse[]>("/api/onboarding-dates/options").catch(() => []),
             api.get<OnboardingDateSelectionResponse>(`/api/onboarding-dates/cases/${c.id}/selection`).catch(() => null),
           ]);
           setTasks(tasksRes);
           setDocuments(docsRes);
+          setSignatures(sigsRes);
           setVideos(videosRes);
           setDateOptions(optionsRes);
           setMySelection(selectionRes);
@@ -228,6 +234,32 @@ export default function OnboardingPage() {
             )}
           </div>
         </div>
+
+        {/* §1 Stage 2 acknowledgements. Nothing created these rows and nothing could sign one. */}
+        {signatures.length > 0 && (
+          <div>
+            <div className="flex items-center justify-between mb-3">
+              <div className="font-archivo font-bold text-base">Acknowledgements</div>
+              <span className="text-xs text-marta-slate-400">
+                {signatures.filter((sg) => sg.signed).length} of {signatures.length} signed
+              </span>
+            </div>
+            <div className="bg-white border border-marta-slate-200 rounded-2xl overflow-hidden">
+              {signatures.map((sg) => (
+                <SignatureRow
+                  key={sg.id}
+                  signature={sg}
+                  expectedName={caseData.internName}
+                  canSign
+                  onChanged={(updated) =>
+                    setSignatures((prev) => prev.map((x) => (x.id === updated.id ? updated : x)))
+                  }
+                  onError={setActionError}
+                />
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Onboarding Videos (§5.1) */}
         <div>

@@ -1,9 +1,13 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { api, User, errorMessage } from "@/lib/api";
+import { api, User, errorMessage, fieldErrorsOf } from "@/lib/api";
+import FieldError, { errorBanner } from "@/components/FieldError";
 
 const ROLES = ["INTERN", "HR", "SERVICE_DESK", "POC", "ADMIN"];
+
+/** Fields this form renders an input and a FieldError for. */
+const RENDERED_FIELDS = ["name", "email", "password"];
 
 export default function AdminUsersPage() {
   const [users, setUsers] = useState<User[]>([]);
@@ -18,6 +22,7 @@ export default function AdminUsersPage() {
   const [password, setPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [success, setSuccess] = useState("");
 
   useEffect(() => {
@@ -37,6 +42,24 @@ export default function AdminUsersPage() {
     return () => { cancelled = true; };
   }, []);
 
+  /**
+   * Apply an admin change to one account.
+   *
+   * The server refuses self-demotion, self-disable, and demoting or disabling the last active
+   * administrator — those refusals arrive as messages worth showing rather than swallowing.
+   */
+  const updateUser = async (id: string, change: Record<string, unknown>) => {
+    setError("");
+    try {
+      const updated = await api.patch<User>(`/api/users/${id}`, change);
+      setUsers((prev) => prev.map((u) => (u.id === updated.id ? updated : u)));
+      setSuccess(`${updated.name} updated.`);
+      setTimeout(() => setSuccess(""), 4000);
+    } catch (e: unknown) {
+      setError(errorMessage(e, "Could not update that account"));
+    }
+  };
+
   /** Refresh after a mutation. Called from event handlers, never from an effect. */
   const reloadUsers = async () => {
     try {
@@ -49,6 +72,7 @@ export default function AdminUsersPage() {
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
+    setFieldErrors({});
     setSubmitting(true);
     try {
       await api.post("/api/users", {
@@ -71,7 +95,10 @@ export default function AdminUsersPage() {
       setRole("INTERN");
       await reloadUsers();
     } catch (err: unknown) {
-      setError(errorMessage(err, "Could not create the account"));
+      const fields = fieldErrorsOf(err);
+      setFieldErrors(fields);
+      // Never claim a highlight the form cannot show — see errorBanner.
+      setError(errorBanner(fields, RENDERED_FIELDS, errorMessage(err, "Could not create the account")));
     } finally {
       setSubmitting(false);
     }
@@ -106,7 +133,7 @@ export default function AdminUsersPage() {
           <div className="text-sm text-marta-slate-500 mt-0.5">Manage users, set staff credentials, and send intern activation links</div>
         </div>
         <button
-          onClick={() => { setError(""); setShowModal(true); }}
+          onClick={() => { setError(""); setFieldErrors({}); setShowModal(true); }}
           className="bg-marta-orange hover:bg-marta-orange-dark text-white font-bold text-sm px-5 py-2.5 rounded-lg transition-colors cursor-pointer flex items-center gap-2"
         >
           <span>+</span> Create Account
@@ -129,7 +156,7 @@ export default function AdminUsersPage() {
 
       {/* Users Table */}
       <div className="bg-white border border-marta-slate-200 rounded-2xl overflow-hidden shadow-sm">
-        <div className="grid grid-cols-[1.5fr_1.8fr_120px_120px_160px] gap-3 px-6 py-3 min-w-[52rem] bg-marta-slate-50 border-b border-marta-slate-200 text-[11px] font-bold tracking-wide uppercase text-marta-slate-400">
+        <div className="grid grid-cols-[1.4fr_1.6fr_120px_150px_320px] gap-3 px-6 py-3 min-w-[62rem] bg-marta-slate-50 border-b border-marta-slate-200 text-[11px] font-bold tracking-wide uppercase text-marta-slate-400">
           <div>Name</div>
           <div>Email</div>
           <div>Role</div>
@@ -142,7 +169,7 @@ export default function AdminUsersPage() {
           return (
             <div
               key={u.id}
-              className="grid grid-cols-[1.5fr_1.8fr_120px_120px_160px] gap-3 px-6 py-4 min-w-[52rem] border-b border-marta-slate-100 items-center text-sm hover:bg-marta-slate-50 transition-colors"
+              className="grid grid-cols-[1.4fr_1.6fr_120px_150px_320px] gap-3 px-6 py-4 min-w-[62rem] border-b border-marta-slate-100 items-center text-sm hover:bg-marta-slate-50 transition-colors"
             >
               <div className="flex items-center gap-3">
                 <div className="w-9 h-9 rounded-full bg-marta-slate-100 text-marta-navy flex items-center justify-center text-xs font-bold shrink-0">
@@ -160,20 +187,58 @@ export default function AdminUsersPage() {
                 </span>
               </div>
               <div>
-                <span className={`text-xs font-semibold ${u.active ? "text-marta-green" : "text-marta-orange"}`}>
-                  {u.active ? "● Active" : "○ Pending"}
+                {/* Three states, not two — INVITED was previously unreachable because
+                    createUser set active=true for everyone. */}
+                <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-md ${
+                  u.userStatus === "ACTIVE" ? "bg-green-50 text-marta-green" :
+                  u.userStatus === "INVITED" ? "bg-amber-50 text-marta-yellow" :
+                  "bg-slate-50 text-marta-slate-500"
+                }`}>
+                  {u.userStatus === "ACTIVE" ? "Active"
+                    : u.userStatus === "INVITED" ? "Awaiting activation"
+                    : "Closed"}
                 </span>
               </div>
-              <div>
-                {u.role === "INTERN" ? (
+              <div className="flex flex-wrap items-center gap-2">
+                {u.userStatus === "INVITED" && (
                   <button
                     onClick={() => handleResendActivation(u.id, u.name)}
-                    className="text-xs font-semibold text-marta-blue hover:text-marta-navy hover:underline cursor-pointer"
+                    className="text-xs font-semibold text-marta-blue hover:underline cursor-pointer"
                   >
-                    Send activation email
+                    Resend invite
+                  </button>
+                )}
+
+                <select
+                  value={u.role}
+                  onChange={(e) => updateUser(u.id, { role: e.target.value })}
+                  aria-label={`Role for ${u.name}`}
+                  className="text-[11px] font-semibold px-2 py-1 rounded-md border border-marta-slate-200 bg-white cursor-pointer"
+                >
+                  {ROLES.map((r) => (
+                    <option key={r} value={r}>{r.replace("_", " ")}</option>
+                  ))}
+                </select>
+
+                {/* Destructive, so it names the consequence rather than saying "Disable". */}
+                {u.userStatus === "DISABLED" ? (
+                  <button
+                    onClick={() => updateUser(u.id, { userStatus: "ACTIVE" })}
+                    className="text-xs font-semibold text-marta-green hover:underline cursor-pointer"
+                  >
+                    Re-enable
                   </button>
                 ) : (
-                  <span className="text-xs text-marta-slate-400">Direct account</span>
+                  <button
+                    onClick={() => {
+                      if (confirm(`Close ${u.name}'s account? They will not be able to sign in.`)) {
+                        updateUser(u.id, { userStatus: "DISABLED" });
+                      }
+                    }}
+                    className="text-xs font-semibold text-marta-red hover:underline cursor-pointer"
+                  >
+                    Close account
+                  </button>
                 )}
               </div>
             </div>
@@ -200,10 +265,12 @@ export default function AdminUsersPage() {
                   type="text"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  className="w-full px-4 py-2.5 border border-marta-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-marta-blue/30 focus:border-marta-blue"
+                  aria-invalid={Boolean(fieldErrors.name)}
+                  className={`w-full px-4 py-2.5 border rounded-lg text-sm focus:outline-none focus:ring-2 ${fieldErrors.name ? "border-marta-red focus:ring-marta-red/30" : "border-marta-slate-200 focus:ring-marta-blue/30 focus:border-marta-blue"}`}
                   placeholder="e.g. Sarah Connor"
                   required
                 />
+                <FieldError message={fieldErrors.name} />
               </div>
               <div>
                 <label className="block text-sm font-semibold text-marta-slate-700 mb-1">Email Address</label>
@@ -211,10 +278,12 @@ export default function AdminUsersPage() {
                   type="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className="w-full px-4 py-2.5 border border-marta-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-marta-blue/30 focus:border-marta-blue"
+                  aria-invalid={Boolean(fieldErrors.email)}
+                  className={`w-full px-4 py-2.5 border rounded-lg text-sm focus:outline-none focus:ring-2 ${fieldErrors.email ? "border-marta-red focus:ring-marta-red/30" : "border-marta-slate-200 focus:ring-marta-blue/30 focus:border-marta-blue"}`}
                   placeholder="user@marta.com"
                   required
                 />
+                <FieldError message={fieldErrors.email} />
               </div>
               <div>
                 <label className="block text-sm font-semibold text-marta-slate-700 mb-1">Role</label>
@@ -241,11 +310,13 @@ export default function AdminUsersPage() {
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     className="w-full px-4 py-2.5 border border-marta-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-marta-blue/30 focus:border-marta-blue"
-                    placeholder="••••••••"
-                    minLength={8}
+                    placeholder="••••••••••••"
+                    minLength={12}
                     required
+                    aria-invalid={Boolean(fieldErrors.password)}
                   />
-                  <div className="text-[11px] text-marta-slate-400 mt-1">Staff accounts can log in immediately using this initial password.</div>
+                  <FieldError message={fieldErrors.password} />
+                  <div className="text-[11px] text-marta-slate-400 mt-1">At least 12 characters. They can sign in with it immediately and change it later.</div>
                 </div>
               )}
 

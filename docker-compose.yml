@@ -36,6 +36,11 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    volumes:
+      # Dev mail lands here. Without this bind mount the .eml files are written inside the
+      # container and are effectively invisible — which makes activation links, reset links and
+      # notifications unreadable, and the adapter close to useless.
+      - ./tmp/mail:/app/tmp/mail
 
 volumes:
   pgdata:

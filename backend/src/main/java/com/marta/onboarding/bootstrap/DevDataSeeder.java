@@ -40,6 +40,24 @@ public class DevDataSeeder implements ApplicationRunner {
     @Value("${app.dev-seed-password:" + DEFAULT_DEV_PASSWORD + "}")
     private String devPassword;
 
+    /** Used only to decide whether this instance is reachable — see run(). */
+    @Value("${app.frontend-base-url:http://localhost:3000}")
+    private String frontendBaseUrl;
+
+    static boolean isLocalhost(String url) {
+        if (url == null || url.isBlank()) return false;
+        try {
+            String host = java.net.URI.create(url.trim()).getHost();
+            return "localhost".equalsIgnoreCase(host)
+                || "127.0.0.1".equals(host)
+                || "::1".equals(host)
+                || "host.docker.internal".equalsIgnoreCase(host);
+        } catch (IllegalArgumentException e) {
+            // An unparseable URL is not evidence of a developer machine.
+            return false;
+        }
+    }
+
     private record DevUser(String email, String name, String martaId, Role role) {}
 
     private static final List<DevUser> DEV_USERS = List.of(
@@ -53,6 +71,20 @@ public class DevDataSeeder implements ApplicationRunner {
     @Override
     @Transactional
     public void run(ApplicationArguments args) {
+        // Belt and braces on top of @Profile("dev").
+        //
+        // If the dev profile is ever switched on somewhere reachable — a copied deployment
+        // template, a mistyped variable — the profile check alone would publish five accounts
+        // sharing one password on a public URL. That is the exact hole removed in Phase 0, and a
+        // configuration slip should not be able to reopen it. A reachable base URL is the most
+        // reliable signal available that this is not a developer's machine.
+        if (!isLocalhost(frontendBaseUrl)) {
+            log.error("Refusing to seed dev accounts: app.frontend-base-url is '{}', which is not "
+                + "localhost. If this is production, unset SPRING_PROFILES_ACTIVE=dev and use "
+                + "BOOTSTRAP_ADMIN_EMAIL instead.", frontendBaseUrl);
+            return;
+        }
+
         if (DEFAULT_DEV_PASSWORD.equals(devPassword)) {
             log.warn("Dev seed is using the built-in default password. Set DEV_SEED_PASSWORD to override.");
         }

@@ -35,16 +35,20 @@ public class CaseController {
     @Operation(summary = "List cases (filtered by role)")
     public ResponseEntity<PageResponse<CaseResponse>> list(
             @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "20") int size) {
+            @RequestParam(defaultValue = "20") int size,
+            /**
+             * ACTIVE (default), ALL, or a specific CaseStatus. Without this HR could only ever see
+             * open cases, so a case vanished from the UI the moment it completed.
+             */
+            @RequestParam(required = false) String status) {
 
         PageRequest pageRequest = PageRequest.of(page, size, Sort.by("createdAt").descending());
         Page<CaseResponse> result;
 
-        if (authorizer.isAdmin() || authorizer.isHr()) {
-            result = caseService.listOpen(pageRequest);
-        } else if (authorizer.currentRole() == com.marta.onboarding.domain.enums.Role.SERVICE_DESK) {
-            // §3.1: Service Desk sees all cases (progress view is wide)
-            result = caseService.listOpen(pageRequest);
+        if (authorizer.isAdmin() || authorizer.isHr()
+                || authorizer.currentRole() == com.marta.onboarding.domain.enums.Role.SERVICE_DESK) {
+            // §3.1: Service Desk sees all cases too — the progress view is deliberately wide.
+            result = listForManagement(status, pageRequest);
         } else if (authorizer.isPoc()) {
             result = caseService.listByAssignee(authorizer.currentUserId(), pageRequest);
         } else {
@@ -52,6 +56,21 @@ public class CaseController {
         }
 
         return ResponseEntity.ok(toPageResponse(result));
+    }
+
+    private Page<CaseResponse> listForManagement(String status, PageRequest pageRequest) {
+        if (status == null || status.isBlank() || "ACTIVE".equalsIgnoreCase(status)) {
+            return caseService.listOpen(pageRequest);
+        }
+        if ("ALL".equalsIgnoreCase(status)) {
+            return caseService.listAll(pageRequest);
+        }
+        try {
+            return caseService.listByStatus(
+                com.marta.onboarding.domain.enums.CaseStatus.valueOf(status.toUpperCase()), pageRequest);
+        } catch (IllegalArgumentException e) {
+            throw new com.marta.onboarding.exception.BusinessRuleException("Unknown case status: " + status);
+        }
     }
 
     @GetMapping("/{id}")

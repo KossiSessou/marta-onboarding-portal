@@ -59,32 +59,60 @@ export default function DashboardPage() {
   }
 }
 
-function Page({ title, subtitle, children }: {
-  title: string; subtitle?: string; children: React.ReactNode;
+function Page({ title, subtitle, action, children }: {
+  title: string; subtitle?: string; action?: React.ReactNode; children: React.ReactNode;
 }) {
   return (
     <div className="p-6 sm:p-10">
-      <header className="mb-6">
-        <h1 className="font-archivo font-extrabold text-2xl">{title}</h1>
-        {subtitle && <p className="text-sm text-marta-slate-500 mt-0.5">{subtitle}</p>}
+      <header className="flex flex-wrap items-start justify-between gap-3 mb-6">
+        <div>
+          <h1 className="font-archivo font-extrabold text-2xl">{title}</h1>
+          {subtitle && <p className="text-sm text-marta-slate-500 mt-0.5">{subtitle}</p>}
+        </div>
+        {/* One primary action per screen, in a consistent place. */}
+        {action}
       </header>
       {children}
     </div>
   );
 }
 
-/** Responsive from 360px up — the old fixed grid-cols-4 forced horizontal scroll on phones. */
-function Stats({ items }: { items: { label: string; value: number; urgent?: boolean }[] }) {
+interface Stat {
+  label: string;
+  value: number;
+  urgent?: boolean;
+  /** Where this number goes. A counter you cannot act on is decoration. */
+  href?: string;
+}
+
+/**
+ * Responsive from 360px up — the old fixed grid-cols-4 forced horizontal scroll on phones.
+ *
+ * Tiles with an `href` render as links. Every HR counter has one: "3 documents to review" is only
+ * useful if it takes you to the three documents.
+ */
+function Stats({ items }: { items: Stat[] }) {
   return (
     <dl className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-      {items.map((s) => (
-        <div key={s.label} className="bg-white rounded-2xl p-5 shadow-sm">
-          <dt className="text-sm text-marta-slate-500">{s.label}</dt>
-          <dd className={`font-archivo font-extrabold text-3xl mt-1 ${s.urgent && s.value > 0 ? "text-marta-red" : ""}`}>
-            {s.value}
-          </dd>
-        </div>
-      ))}
+      {items.map((s) => {
+        const body = (
+          <>
+            <dt className="text-sm text-marta-slate-500">{s.label}</dt>
+            <dd className={`font-archivo font-extrabold text-3xl mt-1 ${s.urgent && s.value > 0 ? "text-marta-red" : ""}`}>
+              {s.value}
+            </dd>
+          </>
+        );
+
+        return s.href ? (
+          <Link key={s.label} href={s.href}
+            className="bg-white rounded-2xl p-5 shadow-sm hover:shadow-md hover:ring-1 hover:ring-marta-blue/30 transition-shadow">
+            {body}
+          </Link>
+        ) : (
+          <div key={s.label} className="bg-white rounded-2xl p-5 shadow-sm">{body}</div>
+        );
+      })}
     </dl>
   );
 }
@@ -130,12 +158,23 @@ function InternView({ d }: { d: InternDashboard }) {
 
 function HrView({ d }: { d: HrDashboard }) {
   return (
-    <Page title="HR Dashboard" subtitle="Active onboarding at a glance">
+    <Page
+      title="HR Dashboard"
+      subtitle="Active onboarding at a glance"
+      /* The start of the canonical flow, and the thing HR does most — so it belongs on the home
+         screen, not only on /cases. */
+      action={
+        <Link href="/cases?new=1"
+          className="bg-marta-orange hover:bg-marta-orange-dark text-white font-bold text-sm px-5 py-2.5 rounded-lg">
+          Record acceptance
+        </Link>
+      }
+    >
       <Stats items={[
-        { label: "Active cases", value: d.activeCases },
-        { label: "Docs to review", value: d.documentsAwaitingReview },
-        { label: "Overdue items", value: d.overdueItems, urgent: true },
-        { label: "Ready for orientation", value: d.readyForOrientation },
+        { label: "Active cases", value: d.activeCases, href: "/cases" },
+        { label: "Docs to review", value: d.documentsAwaitingReview, href: "/review" },
+        { label: "Overdue items", value: d.overdueItems, urgent: true, href: "/cases?filter=overdue" },
+        { label: "Ready for orientation", value: d.readyForOrientation, href: "/cases?filter=ready" },
       ]} />
 
       <section className="bg-white rounded-2xl shadow-sm overflow-hidden">

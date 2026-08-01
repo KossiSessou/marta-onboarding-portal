@@ -41,6 +41,18 @@ public interface CaseRepository extends JpaRepository<Case, UUID> {
     Page<Case> findOpenCases(Pageable pageable);
 
     /**
+     * Every real case, terminal ones included.
+     *
+     * HR's list only ever called findOpenCases, so a completed or withdrawn case became unreachable
+     * the moment it closed — nobody could answer "what happened with last summer's cohort?"
+     */
+    @Query("SELECT c FROM Case c WHERE c.isTemplate = false")
+    Page<Case> findAllCases(Pageable pageable);
+
+    @Query("SELECT c FROM Case c WHERE c.status = :status AND c.isTemplate = false")
+    Page<Case> findCasesByStatus(@Param("status") CaseStatus status, Pageable pageable);
+
+    /**
      * Next case number, from a sequence (V15).
      *
      * Replaces count()+1, which raced and reused numbers after a deletion. nextval is atomic and

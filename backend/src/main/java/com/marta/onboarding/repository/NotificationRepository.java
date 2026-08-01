@@ -28,6 +28,13 @@ public interface NotificationRepository extends JpaRepository<Notification, UUID
     /** §4 Admin: the notification delivery log, now that status exists (V11). */
     int countByStatus(com.marta.onboarding.domain.enums.NotificationStatus status);
 
+    org.springframework.data.domain.Page<Notification> findByStatusOrderByCreatedAtDesc(
+        com.marta.onboarding.domain.enums.NotificationStatus status,
+        org.springframework.data.domain.Pageable pageable);
+
+    org.springframework.data.domain.Page<Notification> findAllByOrderByCreatedAtDesc(
+        org.springframework.data.domain.Pageable pageable);
+
     /** Idempotency guard for scheduler sweeps (§6). */
     boolean existsByDedupeKey(String dedupeKey);
 
