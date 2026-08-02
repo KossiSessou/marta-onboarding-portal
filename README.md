@@ -83,6 +83,7 @@ clicked into the portal, so it is reviewable and reproducible.
 | `NEXT_PUBLIC_API_URL` | Where the frontend proxies `/api/*`. **Build-time only** — see the warning below. |
 | `FRONTEND_BASE_URL` | Public URL of the portal. Used for links in outgoing mail and for CORS. |
 | `BOOTSTRAP_ADMIN_EMAIL` | Who receives the first administrator invitation. |
+| `MAIL_FROM` | Address outgoing mail is sent from. **Must be authorised by your provider.** |
 
 ### Repository secrets
 
@@ -95,6 +96,13 @@ clicked into the portal, so it is reviewable and reproducible.
 > does not ship the config file, so nothing re-reads it at startup. Set it at runtime and it is
 > silently ignored — the deployed app proxies every API call to `localhost:8080` inside its own
 > container and nothing works. The workflow passes it via `build-args`; keep it that way.
+
+> **`MAIL_FROM` has no default, deliberately.** Mail was built with `To`, `Subject` and `Text` but
+> no `From` header. The `dev` profile writes `.eml` files and never validates, so this looked
+> correct locally and failed on the first live send with `550 MIME message is missing 'From'
+> header` — losing the bootstrap administrator's own activation email. Guessing an address is no
+> better: providers reject an unverified sender exactly as hard as a missing one. Set it to a
+> verified single sender or an address on a domain you have authenticated.
 
 Two further notes on defaults:
 
