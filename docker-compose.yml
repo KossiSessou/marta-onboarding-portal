@@ -16,6 +16,26 @@ services:
       timeout: 5s
       retries: 5
 
+  # Azure Blob Storage emulator. Document upload talks to this locally.
+  #
+  # The compose default connection string always pointed at localhost:10000 — the Azurite endpoint —
+  # but nothing was listening, so every upload failed with "Connection refused" and a 500. And
+  # `localhost` inside the app container is the container itself, not the host, so running Azurite
+  # on the host would not have helped either. Hence a named service.
+  azurite:
+    image: mcr.microsoft.com/azure-storage/azurite:latest
+    container_name: onboarding-storage
+    command: azurite-blob --blobHost 0.0.0.0 --blobPort 10000 --location /data
+    ports:
+      - "10000:10000"
+    volumes:
+      - azurite-data:/data
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "10000"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
   app:
     build:
       context: ./backend
@@ -31,10 +51,16 @@ services:
       # Dev logins are created by DevDataSeeder (dev profile only), not by a migration.
       APP_DEV_SEED_PASSWORD: ${DEV_SEED_PASSWORD:-dev-only-change-me}
       JWT_SECRET: your-256-bit-secret-key-change-in-production-please
-      AZURE_STORAGE_CONNECTION_STRING: ${AZURE_STORAGE_CONNECTION_STRING:-DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://localhost:10000/devstoreaccount1;}
-      AZURE_STORAGE_CONTAINER_NAME: onboarding-docs
+      # Azurite's well-known development credentials. Public by design, useless outside the
+      # emulator. BlobEndpoint names the compose service, not localhost.
+      AZURE_STORAGE_CONNECTION_STRING: ${AZURE_STORAGE_CONNECTION_STRING:-DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://azurite:10000/devstoreaccount1;}
+      # Overridable so a real connection string can be smoke-tested against a throwaway container
+      # rather than the one production will use.
+      AZURE_STORAGE_CONTAINER_NAME: ${AZURE_STORAGE_CONTAINER_NAME:-onboarding-docs}
     depends_on:
       db:
+        condition: service_healthy
+      azurite:
         condition: service_healthy
     volumes:
       # Dev mail lands here. Without this bind mount the .eml files are written inside the
@@ -44,3 +70,4 @@ services:
 
 volumes:
   pgdata:
+  azurite-data:
