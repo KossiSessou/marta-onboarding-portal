@@ -74,6 +74,16 @@ app:
   # Base URL used for links in outgoing email. Must be set per environment — the default is
   # only correct for local development.
   frontend-base-url: ${FRONTEND_BASE_URL:http://localhost:3000}
+  mail:
+    # Address every outgoing message is sent from. No default: a From header is not optional to a
+    # real provider, and the failure is invisible until the first live send. EmailService built
+    # messages with To, Subject and Text but never From, which the dev file-writer accepted
+    # silently and the SMTP provider rejected with "550 MIME message is missing 'From' header" —
+    # so the first administrator never received an activation email.
+    #
+    # Must be an address the provider has authorised to send (a verified single sender, or a
+    # domain you have authenticated). An unverified address is rejected the same way.
+    from: ${MAIL_FROM:}
   # Only consumed by DevDataSeeder, which is @Profile("dev").
   dev-seed-password: ${APP_DEV_SEED_PASSWORD:dev-only-change-me}
   # Browser origins permitted by CORS. Must list the real frontend origin in each environment.

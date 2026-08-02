@@ -11,6 +11,7 @@ import org.springframework.stereotype.Service;
 import org.thymeleaf.TemplateEngine;
 import org.thymeleaf.context.Context;
 
+import jakarta.annotation.PostConstruct;
 import jakarta.mail.MessagingException;
 import jakarta.mail.internet.MimeMessage;
 import java.util.UUID;
@@ -27,6 +28,47 @@ public class EmailService {
     /** Base URL of the portal, for links in outgoing mail. Must be set per environment. */
     @Value("${app.frontend-base-url:http://localhost:3000}")
     private String frontendBaseUrl;
+
+    /**
+     * Address outgoing mail is sent from. Must be authorised by the provider.
+     *
+     * Initialised rather than left null so the checks below hold when the field is not injected —
+     * constructed directly in a test, say — instead of failing with a NullPointerException.
+     */
+    @Value("${app.mail.from:}")
+    private String mailFrom = "";
+
+    /**
+     * Warn at startup rather than on the first send.
+     *
+     * Every message here was built without a From header. The dev file-writer accepted that, so
+     * it looked fine locally; the SMTP provider answered "550 MIME message is missing 'From'
+     * header" and the first administrator's activation email was lost. A misconfigured sender
+     * should be visible when the app boots, not the first time someone is waiting on an email.
+     */
+    @PostConstruct
+    void warnIfSenderMissing() {
+        if (mailFrom.isBlank()) {
+            log.error("app.mail.from is not set. Outgoing mail has no From header and providers "
+                + "will reject it — activation and password-reset emails will not arrive. Set "
+                + "MAIL_FROM to an address your provider has authorised to send.");
+        }
+    }
+
+    /**
+     * Apply the sender, failing loudly when it is not configured.
+     *
+     * Deliberately not silent: a send that cannot succeed should raise, so NotificationSender
+     * records the failure and retries rather than marking the row delivered.
+     */
+    private void applyFrom(MimeMessageHelper helper) throws MessagingException {
+        if (mailFrom.isBlank()) {
+            throw new IllegalStateException(
+                "Cannot send mail: app.mail.from is not set, so the message has no From header. "
+                    + "Set MAIL_FROM to an address authorised by your mail provider.");
+        }
+        helper.setFrom(mailFrom);
+    }
 
     /**
      * Send one notification email.
@@ -53,6 +95,7 @@ public class EmailService {
 
             MimeMessage mimeMessage = mailSender.createMimeMessage();
             MimeMessageHelper helper = new MimeMessageHelper(mimeMessage, true, "UTF-8");
+            applyFrom(helper);
             helper.setTo(user.getEmail());
             helper.setSubject("MARTA Onboarding: " + title);
             helper.setText(htmlContent, true);
@@ -77,6 +120,7 @@ public class EmailService {
 
             MimeMessage mimeMessage = mailSender.createMimeMessage();
             MimeMessageHelper helper = new MimeMessageHelper(mimeMessage, true, "UTF-8");
+            applyFrom(helper);
             helper.setTo(email);
             helper.setSubject("Welcome to MARTA Technology Internship Portal");
             helper.setText(htmlContent, true);
@@ -106,6 +150,7 @@ public class EmailService {
 
             MimeMessage mimeMessage = mailSender.createMimeMessage();
             MimeMessageHelper helper = new MimeMessageHelper(mimeMessage, true, "UTF-8");
+            applyFrom(helper);
             helper.setTo(email);
             helper.setSubject("MARTA Onboarding: reset your password");
             helper.setText(htmlContent, true);
