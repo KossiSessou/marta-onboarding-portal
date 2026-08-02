@@ -23,28 +23,6 @@ npm install
 npm run dev
 ```
 
-### Signing in
-
-Compose sets `SPRING_PROFILES_ACTIVE=dev`, which seeds one account per role:
-
-| Email | Role |
-|---|---|
-| `admin@marta.com` | ADMIN |
-| `hr@marta.com` | HR |
-| `servicedesk@marta.com` | SERVICE_DESK |
-| `poc@marta.com` | POC |
-| `intern1@example.com` | INTERN |
-
-Password: **`dev-only-change-me`**, or whatever `DEV_SEED_PASSWORD` is set to.
-
-> **The old `password123` accounts are gone.** They were created by a Flyway migration that ran in
-> *every* environment — production included — with a hash committed to the repo, and the login page
-> offered one-click sign-in for each. Anyone reaching a deployed login page was one click from ADMIN.
-> Dev logins now come from `DevDataSeeder`, which is `@Profile("dev")` and cannot exist in
-> production.
-
-Without the `dev` profile there are **no users at all** — see the next section.
-
 ### Mail in development
 
 No SMTP required. `DevMailConfig` writes every outgoing message to **`tmp/mail/*.eml` in the repo
