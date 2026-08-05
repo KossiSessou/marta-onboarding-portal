@@ -223,6 +223,19 @@ class ApiClient {
    * Goes through fetch rather than a plain link because the endpoint needs the bearer token,
    * and §7 forbids exposing direct storage URLs.
    */
+  /** Fetch a protected file as a Blob so it can be previewed inside the site. */
+  async fileBlob(endpoint: string): Promise<Blob> {
+    const headers: Record<string, string> = {};
+    const token = this.getToken();
+    if (token) headers["Authorization"] = `Bearer ${token}`;
+
+    const response = await fetch(`${this.baseUrl}${endpoint}`, { headers });
+    if (!response.ok) {
+      throw await toApiError(response);
+    }
+    return response.blob();
+  }
+
   async download(endpoint: string, fallbackName: string): Promise<void> {
     const headers: Record<string, string> = {};
     const token = this.getToken();
