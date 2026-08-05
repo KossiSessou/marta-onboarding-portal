@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, DocumentResponse, DocumentStatus, errorMessage } from "@/lib/api";
 import { formatInstant } from "@/lib/format";
 
@@ -39,9 +39,19 @@ export default function DocumentRow({
   const [busy, setBusy] = useState(false);
   const [reviewMode, setReviewMode] = useState<null | "REJECTED" | "CORRECTION_REQUESTED">(null);
   const [comment, setComment] = useState("");
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [previewing, setPreviewing] = useState(false);
 
   const meta = DOC_STATUS_META[doc.status] ?? DOC_STATUS_META.PENDING_UPLOAD;
   const needsAction = doc.status === "REJECTED" || doc.status === "CORRECTION_REQUESTED";
+  const previewable = Boolean(doc.originalFilename?.match(/\.(pdf|png|jpe?g)$/i));
+
+  useEffect(() => {
+    return () => {
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+    };
+  }, [previewUrl]);
+
 
   async function handleFile(file: File | undefined) {
     if (!file) return;
@@ -56,6 +66,26 @@ export default function DocumentRow({
       setBusy(false);
       if (fileInput.current) fileInput.current.value = "";
     }
+  }
+
+  async function handlePreview() {
+    setPreviewing(true);
+    try {
+      const blob = await api.fileBlob(
+        `/api/cases/${doc.caseId}/documents/${doc.id}/download`
+      );
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+      setPreviewUrl(URL.createObjectURL(blob));
+    } catch (e) {
+      onError(errorMessage(e, "Could not preview that file"));
+    } finally {
+      setPreviewing(false);
+    }
+  }
+
+  function closePreview() {
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    setPreviewUrl(null);
   }
 
   async function handleDownload() {
@@ -107,10 +137,21 @@ export default function DocumentRow({
         </span>
 
         {doc.hasFile && (canReview || canUpload) && (
-          <button onClick={handleDownload}
-            className="text-xs font-semibold text-marta-blue hover:underline cursor-pointer">
-            Download
-          </button>
+          <div className="flex items-center gap-3">
+            {canReview && previewable && (
+              <button
+                onClick={handlePreview}
+                disabled={previewing}
+                className="text-xs font-semibold text-marta-blue hover:underline disabled:opacity-50 cursor-pointer"
+              >
+                {previewing ? "Opening…" : "Preview"}
+              </button>
+            )}
+            <button onClick={handleDownload}
+              className="text-xs font-semibold text-marta-blue hover:underline cursor-pointer">
+              Download
+            </button>
+          </div>
         )}
 
         {canUpload && doc.status !== "APPROVED" && (
@@ -159,6 +200,42 @@ export default function DocumentRow({
         </div>
       )}
 
+      {previewUrl && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Preview ${doc.originalFilename ?? doc.label}`}
+          onClick={closePreview}
+        >
+          <div
+            className="flex h-[90vh] w-full max-w-6xl flex-col overflow-hidden rounded-xl bg-white shadow-2xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-marta-slate-200 px-4 py-3">
+              <div className="min-w-0">
+                <div className="text-sm font-bold text-marta-slate-800">Document preview</div>
+                <div className="truncate text-xs text-marta-slate-500">
+                  {doc.originalFilename ?? doc.label}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={closePreview}
+                className="rounded-lg px-3 py-1.5 text-sm font-semibold text-marta-slate-700 hover:bg-marta-slate-100"
+              >
+                Close
+              </button>
+            </div>
+            <iframe
+              src={previewUrl}
+              title={`Preview ${doc.originalFilename ?? doc.label}`}
+              className="h-full w-full border-0"
+            />
+          </div>
+        </div>
+      )}
+
       {reviewMode && (
         <div className="mt-2 flex flex-wrap gap-2">
           <input
@@ -181,5 +258,8 @@ export default function DocumentRow({
         </div>
       )}
     </div>
+  );
+}
+
   );
 }
