@@ -34,7 +34,14 @@ import java.util.concurrent.atomic.AtomicInteger;
  * this needs to move to Redis or the ingress — noted rather than pretended otherwise.
  */
 @Slf4j
-@Component
+// DISABLED FOR THE CIO DEMO. The IP key means everyone behind one office NAT shares a bucket, so a
+// room signing in at once tripped the 10-per-15-minutes login limit and got locked out.
+//
+// TO RE-ENABLE: uncomment @Component below. Nothing else references this class — it registers
+// itself as a servlet filter through component scanning, so the annotation is the whole switch.
+// Do re-enable it: /api/auth/activate is an 8-character code and throttling is what makes it
+// safe to guess against.
+// @Component
 @Order(1)
 @RequiredArgsConstructor
 public class AuthRateLimitFilter extends OncePerRequestFilter {
