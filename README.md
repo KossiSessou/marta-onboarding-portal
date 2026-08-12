@@ -110,10 +110,10 @@ Open that link, choose a password, and you're in.
 
 No password is accepted from configuration, deliberately: nothing is left sitting in an environment
 variable or a deployment manifest, and the first admin picks their own password under the same rules
-as everyone else. Logging the code is a conscious trade — anyone who can read startup logs during
-that window could claim the account — accepted because the alternative is a deployment with a
-misconfigured mailer having no way in at all. It only ever fires when zero ADMINs exist, and it
-re-issues if the code expires before anyone uses it.
+as everyone else. Logging the code is a conscious trade, accepted because the alternative is a
+deployment with a misconfigured mailer having no way in at all — restrict access to deployment logs
+accordingly. It only ever fires when zero ADMINs exist, and it re-issues if the code expires before
+anyone uses it.
 
 ---
 
